@@ -1,3 +1,5 @@
+<!-- Banner: add docs/banner.png here -->
+
 # Footnote
 
 Managed SEO + AEO/GEO platform: track how brands appear in AI answers and Google, then run the content, technical, and off-site work that improves it.
@@ -10,6 +12,10 @@ Managed SEO + AEO/GEO platform: track how brands appear in AI answers and Google
 - **Milestone 3 (technical audit + competitor intelligence) — done:** per-AI-crawler robots.txt rules, JSON-LD validity + entity drift, mobile PageSpeed (with key), rule re-runs that verify fixes, finding triage, PR-ready dev brief export, and per-competitor page/intelligence panels on Tracking.
 
 **What is not connected yet:** Google Search Console and GA4 (tables untouched, UI shows "Not connected. Planned."), publishing (WordPress/feeds), content generation, portal/admin sections — later milestones. Live collection needs provider API keys; without them runs fail with an explicit `set OPENAI_API_KEY …` error so nothing is ever silently faked. Mock engines exist but are an explicit opt-in (`ALLOW_MOCK_ENGINES=true`), and mock answers are marked (`raw_json.mock=true`, `-mock` model label). PageSpeed metrics need `PAGESPEED_API_KEY`; without it audits record an explicit `not_configured` state instead of guessing (the keyless PageSpeed endpoint shares an anonymous quota and returns 429 in practice).
+
+## Screenshots
+
+Not included. The web app needs a Neon Postgres database, migrations and the API/worker services before any screen has data, so no captures were taken during this audit.
 
 ## Local Setup (no Docker)
 
