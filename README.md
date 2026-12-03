@@ -15,7 +15,16 @@ Managed SEO + AEO/GEO platform: track how brands appear in AI answers and Google
 
 ## Screenshots
 
-Not included. The web app needs a Neon Postgres database, migrations and the API/worker services before any screen has data, so no captures were taken during this audit.
+Captured from a fully local stack: the bundled `docker compose` Postgres (pgvector), migrations applied through the container's `initdb` mount, `python -m services.api.scripts.seed`, the FastAPI service, and the Next app. Neon is not required for this — the same migrations and seed run against the local database.
+
+| | |
+|---|---|
+| ![Ops dashboard](docs/screenshots/01-ops-dashboard.png) | ![Websites](docs/screenshots/02-websites.png) |
+| The ops dashboard: portfolio KPIs, per-website key metrics and the action queue. | The website list, with setup checklist progress and last collection time. |
+| ![Content pipeline](docs/screenshots/03-pipeline.png) | ![Prompts](docs/screenshots/04-prompts.png) |
+| The content pipeline board — gaps on the left, brief/ops-review/drafting stages after it. | Tracked prompts with collection health per engine. |
+
+Access is the development login (`operator@footnote.dev`, email only, no password). Every number above is computed from the **seeded fixture answers** — 20 prompts × 4 engines × 3 runs — not from live collection, which needs provider keys. Engines are marked *Mock collection (no API keys)* in the UI.
 
 ## Local Setup (no Docker)
 
