@@ -5,10 +5,19 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
-from services.api.app.auth import INTERNAL_ROLES, AuthUser, require_roles
+from services.api.app.auth import (
+    INTERNAL_ROLES,
+    AuthUser,
+    bearer_scheme,
+    get_current_user,
+    require_roles,
+)
+from services.api.app.db import get_db
 from services.api.app.logging import get_logger
 from services.api.app.storage import storage_service
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
@@ -67,13 +76,20 @@ async def create_presigned_url(
 @router.get("/artifacts/{artifact_key:path}")
 async def get_artifact_content(
     artifact_key: str,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
     expires: Annotated[int | None, Query()] = None,
     sig: Annotated[str | None, Query()] = None,
 ) -> Response:
-    """Download artifact by signed URL or direct access."""
-    if expires and sig:
-        if not storage_service.verify_signature(artifact_key, expires, sig):
+    """Download artifact via verified signed URL or authenticated internal operator."""
+    if expires is not None or sig is not None:
+        if not expires or not sig or not storage_service.verify_signature(artifact_key, expires, sig):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or expired storage signature")
+    else:
+        user = await get_current_user(request, db, credentials)
+        if user.role not in INTERNAL_ROLES:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     result = storage_service.get_artifact(artifact_key)
     if not result:

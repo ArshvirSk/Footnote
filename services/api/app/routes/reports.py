@@ -12,7 +12,7 @@ from services.api.app.auth import (
     INTERNAL_ROLES,
     PORTAL_ROLES,
     AuthUser,
-    MemberRole,
+    has_client_access,
     require_roles,
 )
 from services.api.app.db import get_db
@@ -52,6 +52,7 @@ async def create_client_report(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     """Generate a high-fidelity executive visibility report and audit dossier."""
+    await has_client_access(user, client_id, db)
     try:
         report = await generate_executive_report(
             db=db,
@@ -77,7 +78,7 @@ async def create_client_report(
         await db.commit()
         return report
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
 
 
 @router.get("/{client_id}", response_model=list[ExecutiveReportItem])
@@ -88,10 +89,7 @@ async def list_reports(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> list[dict[str, Any]]:
     """List historical executive visibility reports for a client."""
-    # Check portal access if portal user
-    if user.role in PORTAL_ROLES and client_id not in user.client_ids:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to client reports")
-
+    await has_client_access(user, client_id, db)
     return await list_client_reports(db, client_id=client_id, limit=limit)
 
 
@@ -107,9 +105,7 @@ async def export_report(
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
 
-    # If portal user, verify client match
-    if user.role in PORTAL_ROLES and UUID(report["client_id"]) not in user.client_ids:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to report")
+    await has_client_access(user, UUID(report["client_id"]), db)
 
     if export_format.lower() == "json":
         import json

@@ -15,6 +15,7 @@ from services.api.app.auth import (
     PORTAL_ROLES,
     AuthUser,
     MemberRole,
+    has_client_access,
     require_roles,
 )
 from services.api.app.config import settings
@@ -309,19 +310,22 @@ async def list_users(
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[AdminUserItem]:
-    """List all team members and client portal users with role and scopes."""
+    """List team members and client portal users scoped to the caller's organization."""
     items: list[AdminUserItem] = []
 
     # 1. Internal org members
+    org_filter = "WHERE om.org_id = :oid" if user.org_id else ""
+    org_params = {"oid": str(user.org_id)} if user.org_id else {}
     org_query = text(
-        """
+        f"""
         SELECT om.user_id, om.org_id, om.role, u.email, u.created_at
         FROM org_members om
         LEFT JOIN auth.users u ON u.id = om.user_id
+        {org_filter}
         ORDER BY om.role, u.email
         """
     )
-    org_res = await db.execute(org_query)
+    org_res = await db.execute(org_query, org_params)
     for r in org_res.all():
         items.append(
             AdminUserItem(
@@ -335,17 +339,19 @@ async def list_users(
             )
         )
 
-    # 2. Client members
+    # 2. Client members (scoped to caller's org)
+    cm_filter = "WHERE c.org_id = :oid" if user.org_id else ""
     cm_query = text(
-        """
+        f"""
         SELECT cm.user_id, cm.client_id, cm.role, c.name as client_name, u.email, u.created_at
         FROM client_members cm
         LEFT JOIN clients c ON c.id = cm.client_id
         LEFT JOIN auth.users u ON u.id = cm.user_id
+        {cm_filter}
         ORDER BY u.email, c.name
         """
     )
-    cm_res = await db.execute(cm_query)
+    cm_res = await db.execute(cm_query, org_params)
     grouped: dict[UUID, dict[str, Any]] = {}
     for r in cm_res.all():
         uid = r.user_id
@@ -646,7 +652,11 @@ async def list_agent_runs(
     where_clauses: list[str] = []
     params: dict[str, Any] = {"limit": limit, "offset": offset}
 
+    if user.org_id:
+        where_clauses.append("c.org_id = :oid")
+        params["oid"] = str(user.org_id)
     if client_id:
+        await has_client_access(user, client_id, db)
         where_clauses.append("ar.client_id = :cid")
         params["cid"] = str(client_id)
     if agent:
@@ -698,20 +708,26 @@ async def get_spend_analytics(
     """Aggregated token consumption, spend breakdown by agent, model, and client."""
     now = datetime.now(UTC)
     thirty_days_ago = now - timedelta(days=30)
+    org_join = "JOIN clients c ON c.id = ar.client_id" if user.org_id else "LEFT JOIN clients c ON c.id = ar.client_id"
+    org_where = "WHERE c.org_id = :oid" if user.org_id else ""
+    org_where_and = "WHERE ar.client_id IS NOT NULL AND c.org_id = :oid" if user.org_id else "WHERE ar.client_id IS NOT NULL"
+    base_params: dict[str, Any] = {"oid": str(user.org_id)} if user.org_id else {}
 
     # 1. Overall totals
     totals_query = text(
-        """
+        f"""
         SELECT
-            COALESCE(SUM(cost_usd), 0) as total_spend,
-            COALESCE(SUM(CASE WHEN started_at >= :t30 THEN cost_usd ELSE 0 END), 0) as spend_30d,
-            COALESCE(SUM(tokens_in), 0) as tokens_in,
-            COALESCE(SUM(tokens_out), 0) as tokens_out,
+            COALESCE(SUM(ar.cost_usd), 0) as total_spend,
+            COALESCE(SUM(CASE WHEN ar.started_at >= :t30 THEN ar.cost_usd ELSE 0 END), 0) as spend_30d,
+            COALESCE(SUM(ar.tokens_in), 0) as tokens_in,
+            COALESCE(SUM(ar.tokens_out), 0) as tokens_out,
             COUNT(*) as total_runs
-        FROM agent_runs
+        FROM agent_runs ar
+        {org_join}
+        {org_where}
         """
     )
-    tot_row = (await db.execute(totals_query, {"t30": thirty_days_ago})).first()
+    tot_row = (await db.execute(totals_query, {"t30": thirty_days_ago, **base_params})).first()
     total_spend = float(tot_row.total_spend) if tot_row else 0.0
     spend_30d = float(tot_row.spend_30d) if tot_row else 0.0
     tokens_in = int(tot_row.tokens_in) if tot_row else 0
@@ -720,14 +736,16 @@ async def get_spend_analytics(
 
     # 2. By agent
     agent_query = text(
-        """
+        f"""
         SELECT
-            agent,
+            ar.agent,
             COUNT(*) as runs,
-            COALESCE(SUM(cost_usd), 0) as spend,
-            COALESCE(SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)), 0) as tokens
-        FROM agent_runs
-        GROUP BY agent
+            COALESCE(SUM(ar.cost_usd), 0) as spend,
+            COALESCE(SUM(COALESCE(ar.tokens_in, 0) + COALESCE(ar.tokens_out, 0)), 0) as tokens
+        FROM agent_runs ar
+        {org_join}
+        {org_where}
+        GROUP BY ar.agent
         ORDER BY spend DESC
         """
     )
@@ -738,18 +756,20 @@ async def get_spend_analytics(
             spend_usd=round(float(r.spend), 4),
             tokens=int(r.tokens),
         )
-        for r in (await db.execute(agent_query)).all()
+        for r in (await db.execute(agent_query, base_params)).all()
     ]
 
     # 3. By model
     model_query = text(
-        """
+        f"""
         SELECT
-            COALESCE(model, 'unknown') as model,
+            COALESCE(ar.model, 'unknown') as model,
             COUNT(*) as runs,
-            COALESCE(SUM(cost_usd), 0) as spend
-        FROM agent_runs
-        GROUP BY model
+            COALESCE(SUM(ar.cost_usd), 0) as spend
+        FROM agent_runs ar
+        {org_join}
+        {org_where}
+        GROUP BY ar.model
         ORDER BY spend DESC
         """
     )
@@ -759,20 +779,20 @@ async def get_spend_analytics(
             runs=int(r.runs),
             spend_usd=round(float(r.spend), 4),
         )
-        for r in (await db.execute(model_query)).all()
+        for r in (await db.execute(model_query, base_params)).all()
     ]
 
     # 4. By client
     client_query = text(
-        """
+        f"""
         SELECT
             ar.client_id,
             COALESCE(c.name, 'Unknown Client') as client_name,
             COUNT(*) as runs,
             COALESCE(SUM(ar.cost_usd), 0) as spend
         FROM agent_runs ar
-        LEFT JOIN clients c ON c.id = ar.client_id
-        WHERE ar.client_id IS NOT NULL
+        {org_join}
+        {org_where_and}
         GROUP BY ar.client_id, c.name
         ORDER BY spend DESC
         """
@@ -784,7 +804,7 @@ async def get_spend_analytics(
             runs=int(r.runs),
             spend_usd=round(float(r.spend), 4),
         )
-        for r in (await db.execute(client_query)).all()
+        for r in (await db.execute(client_query, base_params)).all()
     ]
 
     return AdminSpendResponse(
@@ -811,6 +831,7 @@ async def update_billing_limits(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     """Configure safety caps: max prompt count, monthly spend limit ($USD), and runs/day."""
+    await has_client_access(user, client_id, db)
     c_res = await db.execute(
         text("SELECT id, settings FROM clients WHERE id = :cid"),
         {"cid": str(client_id)},
@@ -910,8 +931,12 @@ async def trigger_reparse(
     where_clauses: list[str] = []
     params: dict[str, Any] = {}
 
+    if user.org_id:
+        where_clauses.append("c.org_id = :oid")
+        params["oid"] = str(user.org_id)
     if req.client_id:
-        where_clauses.append("pr.client_id = :cid")
+        await has_client_access(user, req.client_id, db)
+        where_clauses.append("a.client_id = :cid")
         params["cid"] = str(req.client_id)
     if req.engine:
         where_clauses.append("a.engine = :engine")
@@ -923,7 +948,7 @@ async def trigger_reparse(
         f"""
         SELECT COUNT(a.id)
         FROM answers a
-        JOIN prompt_runs pr ON pr.id = a.run_id
+        JOIN clients c ON c.id = a.client_id
         {where_sql}
         """
     )

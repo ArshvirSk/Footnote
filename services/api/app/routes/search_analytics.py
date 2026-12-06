@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from services.api.app.auth import (
     AuthUser,
     get_current_user,
@@ -26,6 +24,7 @@ from services.api.app.search_analytics import (
     get_top_search_queries,
     seed_or_sync_client_search_data,
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
@@ -40,7 +39,8 @@ async def search_summary(
     db: AsyncSession = Depends(get_db),
 ) -> SearchSummary:
     """Get high-level Google Search Console and GA4 AI referral summary metrics."""
-    await has_client_access(user, client_id, db)
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return await get_search_summary(db, client_id=client_id, days=days)
 
 
@@ -52,7 +52,8 @@ async def search_timeseries(
     db: AsyncSession = Depends(get_db),
 ) -> list[SearchTimeseriesPoint]:
     """Get daily performance trend combining GSC metrics and GA4 AI sessions."""
-    await has_client_access(user, client_id, db)
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return await get_search_timeseries(db, client_id=client_id, days=days)
 
 
@@ -64,7 +65,8 @@ async def search_ai_referrals(
     db: AsyncSession = Depends(get_db),
 ) -> list[AIReferrerBreakdown]:
     """Breakdown of incoming AI traffic by generative search engine provider."""
-    await has_client_access(user, client_id, db)
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return await get_ai_referral_breakdown(db, client_id=client_id, days=days)
 
 
@@ -77,7 +79,8 @@ async def search_queries(
     db: AsyncSession = Depends(get_db),
 ) -> list[TopSearchQuery]:
     """Get top performing organic search queries and correlate with tracked prompt sets."""
-    await has_client_access(user, client_id, db)
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return await get_top_search_queries(db, client_id=client_id, days=days, limit=limit)
 
 
@@ -89,7 +92,8 @@ async def trigger_search_sync(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Trigger an on-demand synchronization of search console and GA4 data."""
-    await has_client_access(user, client_id, db)
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     res = await seed_or_sync_client_search_data(db, client_id=client_id, days=days)
     await db.commit()
     return res

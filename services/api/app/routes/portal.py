@@ -237,10 +237,7 @@ async def get_portal_me(
     active_cid: UUID | None = None
     active_name: str | None = None
     if clients_list:
-        if client_id and any(c.id == client_id for c in clients_list):
-            active_cid = client_id
-        else:
-            active_cid = clients_list[0].id
+        active_cid = client_id if client_id and any(c.id == client_id for c in clients_list) else clients_list[0].id
         active_match = next((c for c in clients_list if c.id == active_cid), None)
         active_name = active_match.name if active_match else None
 
