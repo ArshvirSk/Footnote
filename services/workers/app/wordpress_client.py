@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import httpx
@@ -202,7 +202,7 @@ class WordPressPublishClient:
                 raise WordPressClientError(f"Failed to connect to WordPress endpoint: {exc}") from exc
 
         if resp.status_code == 200:
-            return resp.json()
+            return cast(dict[str, Any], resp.json())
         if resp.status_code in (401, 403):
             raise WordPressAuthError(
                 f"WordPress authentication failed ({resp.status_code}): Invalid username or application password."

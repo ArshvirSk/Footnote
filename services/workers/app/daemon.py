@@ -11,10 +11,8 @@ in self-hosted/local deployments. Orchestrates:
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, date, datetime
 from typing import Any
-from uuid import UUID
 
 from services.api.app.logging import get_logger
 from services.api.app.model_detector import detect_model_releases
@@ -89,37 +87,18 @@ class DaemonScheduler:
                         """),
                         {"cid": str(cid), "today": today},
                     )
-                    if ins.rowcount and ins.rowcount > 0:
+                    if int(getattr(ins, "rowcount", 0) or 0) > 0:
                         created_batches += 1
                 res["created_batches"] = created_batches
                 res["clients_checked"] = len(client_rows)
 
             elif task_name == "nightly_rollup":
-                # Aggregate daily metric rows for completed batches
+                # Delegate to the canonical PRD §1.7 rollup in worker.py
+                from services.workers.app.worker import compute_rollup_for_day
+
                 today = date.today()
-                rollup_res = await db.execute(
-                    text("""
-                        INSERT INTO daily_metrics (
-                            client_id, day, prompt_count, share_of_voice_pct,
-                            avg_sentiment, verified_citations_count
-                        )
-                        SELECT
-                            c.id,
-                            :today,
-                            COUNT(p.id) as prompt_count,
-                            0.0,
-                            0.0,
-                            0
-                        FROM clients c
-                        LEFT JOIN prompts p ON p.client_id = c.id AND p.is_active = true
-                        WHERE c.status IN ('active', 'onboarding')
-                        GROUP BY c.id
-                        ON CONFLICT (client_id, day) DO UPDATE
-                        SET prompt_count = EXCLUDED.prompt_count
-                    """),
-                    {"today": today},
-                )
-                res["rollups_updated"] = rollup_res.rowcount or 0
+                rollup_stats = await compute_rollup_for_day(today.isoformat())
+                res.update(rollup_stats)
 
             elif task_name == "decay_scan":
                 # Scan published content for decay
