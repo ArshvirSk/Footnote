@@ -7,12 +7,10 @@ gaps to 'verified_published' for prove-then-close collection verification.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 from services.api.app.config import settings
@@ -392,7 +390,6 @@ async def verify_publication(ctx: dict[str, Any], client_id: str, draft_id: str,
 
     is_live = False
     status_code = 0
-    page_title: str | None = None
     canonical_url: str | None = None
     jsonld_valid = False
     error_msg: str | None = None
@@ -405,7 +402,7 @@ async def verify_publication(ctx: dict[str, Any], client_id: str, draft_id: str,
                 status_code = resp.status_code
                 is_live = status_code == 200
                 if is_live:
-                    page_title, canonical_url, jsonld_valid = _extract_meta_from_html(resp.text)
+                    _page_title, canonical_url, jsonld_valid = _extract_meta_from_html(resp.text)
             except Exception as net_exc:
                 # If network fails in a test or mock sandbox URL, check local static file or handle gracefully
                 error_msg = f"Network connection failed: {net_exc}"
@@ -413,7 +410,7 @@ async def verify_publication(ctx: dict[str, Any], client_id: str, draft_id: str,
                 local_file = (FEEDS_BUILD_BASE / client_id / f"{slug_match.group(1)}.html") if slug_match else None
                 if local_file and local_file.exists():
                     file_html = local_file.read_text(encoding="utf-8")
-                    page_title, canonical_url, jsonld_valid = _extract_meta_from_html(file_html)
+                    _page_title, canonical_url, jsonld_valid = _extract_meta_from_html(file_html)
                     is_live = True
                     status_code = 200
                     error_msg = None

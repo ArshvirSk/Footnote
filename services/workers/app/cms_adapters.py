@@ -8,9 +8,9 @@ import json
 import time
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
+from jose import jwt as jose_jwt
 from services.api.app.logging import get_logger
 from services.workers.app.wordpress_client import slugify
 
@@ -93,19 +93,22 @@ class GhostPublishClient:
         self.admin_api_key = admin_api_key.strip()
 
     def _generate_jwt_token(self) -> str | None:
-        """Create Ghost 5-minute JWT signed token from split admin key."""
+        """Create Ghost 5-minute HS256 JWT signed token from split `{id}:{hex_secret}` admin key."""
         try:
             if ":" not in self.admin_api_key:
                 return None
             key_id, secret = self.admin_api_key.split(":", 1)
-            # Create a simple header/payload for test compatibility
-            header = {"alg": "HS256", "typ": "JWT", "kid": key_id}
+            try:
+                signing_key: bytes = bytes.fromhex(secret)
+            except ValueError:
+                signing_key = secret.encode("utf-8")
+            now = int(time.time())
             payload = {
-                "exp": int(time.time()) + 300,
-                "iat": int(time.time()),
+                "exp": now + 300,
+                "iat": now,
                 "aud": "/admin/",
             }
-            return f"GhostToken-{key_id}"
+            return str(jose_jwt.encode(payload, signing_key, algorithm="HS256", headers={"kid": key_id}))
         except Exception:
             return None
 
@@ -118,7 +121,6 @@ class GhostPublishClient:
     ) -> dict[str, Any]:
         """Publish a post via Ghost Admin API."""
         slug = slug or slugify(title)
-        domain = urlparse(self.admin_api_url).netloc or "ghost.io"
 
         if self.admin_api_key and not self.admin_api_key.startswith("mock_"):
             token = self._generate_jwt_token()
