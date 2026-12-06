@@ -30,13 +30,14 @@ export default function PortalOverview() {
     if (!dashboard) return;
     try {
       setExporting(true);
-      const rep = await reportsApi.generate(dashboard.client_id, {
-        title: `Executive Visibility Dossier — ${dashboard.client_name}`,
-        report_type: "visibility_audit",
-      });
-      window.open(reportsApi.exportUrl(rep.id, "html"), "_blank");
+      const existing = await reportsApi.list(dashboard.client_id);
+      if (existing.length === 0) {
+        alert("No executive visibility dossier has been published yet. Please ask your strategist to generate one.");
+        return;
+      }
+      await reportsApi.exportHtml(existing[0].id);
     } catch (err: any) {
-      alert(err?.message || "Failed to generate executive report");
+      alert(err?.message || "Failed to export executive report");
     } finally {
       setExporting(false);
     }
