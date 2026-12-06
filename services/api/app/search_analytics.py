@@ -10,15 +10,14 @@ Implements PRD FR-14, FR-15:
 from __future__ import annotations
 
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
+from services.api.app.logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from services.api.app.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -69,6 +68,8 @@ class SearchSummary(BaseModel):
     ai_conversions: int = 0
     estimated_referral_value_usd: float = 0.0
     # Metadata & disclaimer
+    is_synthetic: bool = True
+    data_source: str = "demo_seed"
     attribution_disclaimer: str = UNDERCOUNT_DISCLOSURE
 
 
@@ -164,6 +165,17 @@ async def get_search_summary(
     # Standard model: $3.50 estimated referral pipeline value per AI visitor
     estimated_val = round(total_ai_sessions * 3.50 + ai_conversions * 45.0, 2)
 
+    integ_rows = (
+        await db.execute(
+            text(
+                "SELECT account_ref FROM integrations "
+                "WHERE client_id = CAST(:cid AS uuid) AND provider IN ('gsc', 'ga4') AND status = 'active'"
+            ),
+            {"cid": str(client_id)},
+        )
+    ).fetchall()
+    has_real_oauth = any(r[0] and not str(r[0]).startswith("mock_") for r in integ_rows)
+
     return SearchSummary(
         client_id=str(client_id),
         days=days,
@@ -178,6 +190,8 @@ async def get_search_summary(
         ai_engaged_sessions=ai_engaged,
         ai_conversions=ai_conversions,
         estimated_referral_value_usd=estimated_val,
+        is_synthetic=not has_real_oauth,
+        data_source="live_oauth" if has_real_oauth else "demo_seed",
         attribution_disclaimer=UNDERCOUNT_DISCLOSURE,
     )
 
@@ -358,7 +372,6 @@ async def seed_or_sync_client_search_data(
 ) -> dict[str, Any]:
     """Execute search analytics synchronization for a client, seeding realistic metrics if empty."""
     today = datetime.now(UTC).date()
-    start_day = today - timedelta(days=days)
 
     # 1. Update integration status
     await db.execute(
@@ -485,5 +498,7 @@ async def seed_or_sync_client_search_data(
         "status": "completed",
         "client_id": str(client_id),
         "synced_days": days,
+        "is_synthetic": True,
+        "data_source": "demo_seed",
         "last_synced_at": now_ts.isoformat(),
     }

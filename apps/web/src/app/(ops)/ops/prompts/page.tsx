@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Play, Search, Check, X, Pencil, RotateCcw, Target } from "lucide-react";
+import { Plus, Play, Search, Check, X, Pencil, RotateCcw, Target, Upload, Download } from "lucide-react";
 import {
   collectionApi,
   getDefaultClientId,
@@ -322,6 +322,9 @@ export default function PromptsPage() {
   const [collecting, setCollecting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  const [showImport, setShowImport] = useState(false);
+  const [csvText, setCsvText] = useState("");
+  const [importing, setImporting] = useState(false);
 
   async function load(id?: string) {
     try {
@@ -406,6 +409,43 @@ export default function PromptsPage() {
     setNewEngines((prev) => (prev.includes(engine) ? prev.filter((e) => e !== engine) : [...prev, engine]));
   }
 
+  async function onImportCsv(e: React.FormEvent) {
+    e.preventDefault();
+    if (!clientId || !csvText.trim()) return;
+    setImporting(true);
+    setError(null);
+    try {
+      const res = await promptsApi.importCsv(clientId, csvText, newEngines);
+      setNotice(
+        `CSV import complete: ${res.created} added, ${res.skipped_duplicates} duplicate(s) skipped, ${res.skipped_cap} skipped by cap.`,
+      );
+      setCsvText("");
+      setShowImport(false);
+      await load(clientId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "CSV import failed");
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function onExportCsv() {
+    if (!clientId) return;
+    try {
+      const csv = await promptsApi.exportCsv(clientId);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", "footnote-prompts.csv");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "CSV export failed");
+    }
+  }
+
   const activeCount = prompts.filter((p) => p.is_active).length;
 
   return (
@@ -420,13 +460,29 @@ export default function PromptsPage() {
             </span>
           </p>
         </div>
-        <button
-          onClick={() => setShowForm((v) => !v)}
-          className="flex items-center px-4 py-2 bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition font-medium text-sm shadow-sm"
-        >
-          <Plus className="w-4 h-4 mr-2" />
-          New Prompt
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => void onExportCsv()}
+            className="flex items-center px-3 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition font-medium text-sm"
+          >
+            <Download className="w-4 h-4 mr-1.5" />
+            Export CSV
+          </button>
+          <button
+            onClick={() => setShowImport((v) => !v)}
+            className="flex items-center px-3 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition font-medium text-sm"
+          >
+            <Upload className="w-4 h-4 mr-1.5" />
+            Import CSV
+          </button>
+          <button
+            onClick={() => setShowForm((v) => !v)}
+            className="flex items-center px-4 py-2 bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition font-medium text-sm shadow-sm"
+          >
+            <Plus className="w-4 h-4 mr-2" />
+            New Prompt
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -443,6 +499,39 @@ export default function PromptsPage() {
           onGenerated={() => void load(clientId)}
           onResolved={() => void load(clientId)}
         />
+      )}
+
+      {showImport && (
+        <form onSubmit={onImportCsv} className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">Import Prompts from CSV</h3>
+            <span className="text-xs text-slate-400">Columns: prompt, kind, funnel_stage, lead_intent_score</span>
+          </div>
+          <textarea
+            rows={5}
+            required
+            value={csvText}
+            onChange={(e) => setCsvText(e.target.value)}
+            placeholder={"Best B2B AEO platform,ai_prompt,consideration,85\nHow to track ChatGPT citations,ai_prompt,awareness,70"}
+            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={importing || !csvText.trim()}
+              className="px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-medium disabled:opacity-50"
+            >
+              {importing ? "Importing…" : "Import Rows"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImport(false)}
+              className="px-4 py-2 border border-slate-200 text-slate-600 rounded-lg text-sm"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
 
       {showForm && (

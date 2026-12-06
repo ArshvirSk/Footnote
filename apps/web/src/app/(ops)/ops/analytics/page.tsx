@@ -251,6 +251,15 @@ export default function AnalyticsPage() {
         </div>
       )}
 
+      {searchSummary?.is_synthetic && (
+        <div className="flex items-center gap-3 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs">
+          <Info className="w-4 h-4 flex-shrink-0 text-amber-600" />
+          <span>
+            <strong>Demo / Synthetic Search Telemetry:</strong> GSC &amp; GA4 numbers below are seeded demo metrics. Connect real Google OAuth credentials in production for live organic search and AI referral attribution.
+          </span>
+        </div>
+      )}
+
       {/* 5 Real KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Card 1: Content Published */}
