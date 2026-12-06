@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft, ExternalLink, Sparkles } from "lucide-react";
 import {
   websites,
   type BrandProfile,
@@ -37,6 +37,8 @@ export default function WebsiteDetailPage() {
   const [data, setData] = useState<PageData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [calibrating, setCalibrating] = useState(false);
+  const [calibrateNotice, setCalibrateNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -111,13 +113,47 @@ export default function WebsiteDetailPage() {
             </a>
           </div>
         </div>
-        <Link
-          href="/ops/site-audit"
-          className="px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition font-medium text-sm"
-        >
-          Open site audit →
-        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={async () => {
+              setCalibrating(true);
+              setError(null);
+              setCalibrateNotice(null);
+              try {
+                const res = await websites.autoCalibrate(clientId, { target_prompts: 12, run_audit: true });
+                setCalibrateNotice(
+                  `Auto-calibrated: ${res.prompts_created} prompt(s) added` +
+                    (res.profile_seeded ? ", brand profile seeded" : "") +
+                    (res.audit_score !== null ? `, site audit score ${Math.round(res.audit_score)}/100` : "") +
+                    ".",
+                );
+                await load();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Auto-calibration failed");
+              } finally {
+                setCalibrating(false);
+              }
+            }}
+            disabled={calibrating}
+            className="inline-flex items-center px-4 py-2 bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition font-medium text-sm disabled:opacity-60"
+          >
+            <Sparkles className="w-4 h-4 mr-1.5" />
+            {calibrating ? "Calibrating…" : "Auto-Calibrate"}
+          </button>
+          <Link
+            href="/ops/site-audit"
+            className="px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition font-medium text-sm"
+          >
+            Open site audit →
+          </Link>
+        </div>
       </div>
+
+      {calibrateNotice && (
+        <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-3">
+          {calibrateNotice}
+        </div>
+      )}
 
       {error && (
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>

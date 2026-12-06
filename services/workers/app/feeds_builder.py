@@ -199,6 +199,10 @@ class FeedsBuilder:
 
             file_path = self.output_dir / f"{slug}.html"
             file_path.write_text(page_html, encoding="utf-8")
+            (self.output_dir / f"{slug}.md").write_text(
+                f"# {item.title}\n\nCanonical: {article_url}\nPublished: {pub_date}\n\n{item.body_md or ''}\n",
+                encoding="utf-8",
+            )
             rendered_pages.append({"slug": slug, "title": item.title, "url": article_url, "pub_date": pub_date})
 
         # 4. Render Index / Hub page
@@ -210,12 +214,19 @@ class FeedsBuilder:
         )
         (self.output_dir / "index.html").write_text(index_html, encoding="utf-8")
 
-        # 5. Render Sitemap XML
+        # 5. Render Sitemap XML + llms.txt
         sitemap_xml = self._render_sitemap_xml(
             hub_url=f"{base_url}/index.html",
             pages=rendered_pages,
         )
         (self.output_dir / "sitemap.xml").write_text(sitemap_xml, encoding="utf-8")
+        llms_txt = self._render_llms_txt(
+            client_name=client_name,
+            domain=domain,
+            hub_url=f"{base_url}/index.html",
+            pages=rendered_pages,
+        )
+        (self.output_dir / "llms.txt").write_text(llms_txt, encoding="utf-8")
 
         # 6. Update database feeds_sites tracking
         origin_prefix = f"/feeds/{self.client_id}"
@@ -393,3 +404,27 @@ class FeedsBuilder:
             + "\n".join(xml_entries)
             + "\n</urlset>"
         )
+
+    def _render_llms_txt(
+        self,
+        *,
+        client_name: str,
+        domain: str,
+        hub_url: str,
+        pages: list[dict[str, str]],
+    ) -> str:
+        lines = [
+            f"# {client_name}",
+            "",
+            f"> Canonical knowledge hub and machine-readable answers for {client_name} ({domain}).",
+            "",
+            f"- Hub: {hub_url}",
+            "",
+            "## Published Answers",
+        ]
+        for p in pages:
+            lines.append(f"- [{p['title']}]({p['url']}) (markdown: {p['url'].replace('.html', '.md')})")
+        if not pages:
+            lines.append("- No published answers yet.")
+        lines.append("")
+        return "\n".join(lines)
