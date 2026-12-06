@@ -51,12 +51,14 @@ class RawAnswer:
         model_label: str,
         raw_json: dict[str, Any],
         screenshot_path: str | None = None,
+        search_queries: list[str] | None = None,
     ) -> None:
         self.text = text
         self.citations = citations
         self.model_label = model_label
         self.raw_json = raw_json
         self.screenshot_path = screenshot_path
+        self.search_queries = search_queries or []
 
 
 class EngineNotConfiguredError(RuntimeError):
@@ -282,12 +284,17 @@ class GeminiSearchAdapter(_HttpAdapter):
         text = "".join(part.get("text", "") for part in candidate.get("content", {}).get("parts", []))
         citations = []
         chunks = candidate.get("groundingMetadata", {}).get("groundingChunks", [])
+        queries = [str(q) for q in (candidate.get("groundingMetadata", {}).get("webSearchQueries") or []) if q]
         for idx, chunk in enumerate(chunks, start=1):
             web = chunk.get("web", {})
             if web.get("uri"):
                 citations.append({"url": web["uri"], "title": web.get("title", ""), "position": idx})
         return RawAnswer(
-            text=text, citations=citations, model_label=str(data.get("modelVersion", "gemini")), raw_json=data
+            text=text,
+            citations=citations,
+            model_label=str(data.get("modelVersion", "gemini")),
+            raw_json=data,
+            search_queries=queries,
         )
 
 
@@ -370,7 +377,13 @@ class GrokAdapter(_HttpAdapter):
     def _parse_response(self, data: dict[str, Any]) -> RawAnswer:
         text_parts: list[str] = []
         annotations: list[str] = []
+        queries: list[str] = []
         for item in data.get("output") or []:
+            if item.get("type") == "web_search_call":
+                q = (item.get("action") or {}).get("query") or item.get("query")
+                if q:
+                    queries.append(str(q))
+                continue
             if item.get("type") != "message":
                 continue
             for block in item.get("content") or []:
@@ -386,7 +399,10 @@ class GrokAdapter(_HttpAdapter):
         if not urls:
             urls = list(dict.fromkeys(_INLINE_CITATION_RE.findall(text)))
         citations = [{"url": url, "title": "", "position": idx} for idx, url in enumerate(urls, start=1)]
-        return RawAnswer(text=text, citations=citations, model_label=str(data.get("model", "grok-4.7")), raw_json=data)
+        return RawAnswer(
+            text=text, citations=citations, model_label=str(data.get("model", "grok-4.7")),
+            raw_json=data, search_queries=queries,
+        )
 
 
 class AnthropicSearchAdapter(_HttpAdapter):
@@ -414,9 +430,14 @@ class AnthropicSearchAdapter(_HttpAdapter):
     def _parse_response(self, data: dict[str, Any]) -> RawAnswer:
         text_parts: list[str] = []
         citations: list[dict[str, Any]] = []
+        queries: list[str] = []
         pos = 0
         for block in data.get("content", []):
-            if block.get("type") == "text":
+            if block.get("type") == "server_tool_use" and block.get("name") == "web_search":
+                q = (block.get("input") or {}).get("query")
+                if q:
+                    queries.append(str(q))
+            elif block.get("type") == "text":
                 text_parts.append(block.get("text", ""))
                 for cite in block.get("citations") or []:
                     if cite.get("url"):
@@ -428,7 +449,8 @@ class AnthropicSearchAdapter(_HttpAdapter):
                         pos += 1
                         citations.append({"url": content["url"], "title": content.get("title", ""), "position": pos})
         return RawAnswer(
-            text="".join(text_parts), citations=citations, model_label=str(data.get("model", "claude")), raw_json=data
+            text="".join(text_parts), citations=citations, model_label=str(data.get("model", "claude")),
+            raw_json=data, search_queries=queries,
         )
 
 
@@ -464,6 +486,7 @@ class GoogleAIOAdapter(_HttpAdapter):
         text = "".join(part.get("text", "") for part in candidate.get("content", {}).get("parts", []))
         citations = []
         chunks = candidate.get("groundingMetadata", {}).get("groundingChunks", [])
+        queries = [str(q) for q in (candidate.get("groundingMetadata", {}).get("webSearchQueries") or []) if q]
         for idx, chunk in enumerate(chunks, start=1):
             web = chunk.get("web", {})
             if web.get("uri"):
@@ -473,6 +496,7 @@ class GoogleAIOAdapter(_HttpAdapter):
             citations=citations,
             model_label="google-aio-gemini-v2",
             raw_json=data,
+            search_queries=queries,
         )
 
 
