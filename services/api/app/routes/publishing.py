@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -448,7 +448,7 @@ async def test_publish_target_connection(
                 latency = round((time.perf_counter() - start_time) * 1000, 2)
                 result = PublishTargetTestResponse(
                     status="failed",
-                    detail=f"Connection Error: {str(e)}",
+                    detail=f"Connection Error: {e!s}",
                     latency_ms=latency,
                 )
 
@@ -633,7 +633,7 @@ async def publish_content_item(
             "title": item.title,
         },
     )
-    publication_id = pub_res.scalar_one()
+    publication_id: UUID = pub_res.scalar_one()
 
     # 5. Update content item state
     await db.execute(

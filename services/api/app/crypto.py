@@ -10,7 +10,7 @@ import base64
 import hashlib
 import json
 import os
-from typing import Any
+from typing import Any, cast
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from services.api.app.config import settings
@@ -99,7 +99,7 @@ def decrypt_credentials(config_enc: bytes | memoryview | None) -> dict[str, Any]
 
     try:
         decrypted_bytes = aesgcm.decrypt(nonce, ciphertext, None)
-        return json.loads(decrypted_bytes.decode("utf-8"))
+        return cast(dict[str, Any], json.loads(decrypted_bytes.decode("utf-8")))
     except Exception as exc:
         logger.error("credentials_decryption_failed", error=str(exc))
         raise ValueError("Failed to decrypt credentials payload (invalid key or ciphertext)") from exc

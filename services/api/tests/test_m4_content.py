@@ -8,7 +8,6 @@ from uuid import uuid4
 import psycopg2
 import pytest
 from fastapi.testclient import TestClient
-
 from services.api.app.db import engine
 from services.api.app.main import app
 from services.api.tests.conftest import get_admin_dsn
@@ -25,7 +24,7 @@ def client() -> Iterator[TestClient]:
 def _token(client: TestClient, email: str = "user_a@test.com") -> str:
     res = client.post("/api/v1/auth/dev-login", json={"email": email})
     assert res.status_code == 200, res.text
-    return res.json()["access_token"]
+    return str(res.json()["access_token"])
 
 
 def _auth(token: str) -> dict[str, str]:

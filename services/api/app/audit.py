@@ -824,5 +824,4 @@ def _page_urls(sitemap_text: str) -> list[str]:
 
 
 # Re-export audit trail helper for unified access
-from services.api.app.audit_trail import record_audit_event  # noqa: E402
 

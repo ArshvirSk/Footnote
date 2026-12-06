@@ -77,7 +77,7 @@ async def detect_model_releases(
     custom_candidates: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Scan provider models and answer logs to discover new or drifted model versions.
-    
+
     Inserts newly discovered models into model_release_events.
     Returns the list of newly detected events.
     """
@@ -124,8 +124,8 @@ async def detect_model_releases(
     now = datetime.now(UTC)
 
     for c in candidates:
-        eng = c.get("engine")
-        label = c.get("model_label")
+        eng = str(c.get("engine") or "")
+        label = str(c.get("model_label") or "")
         url = c.get("source_url") or ""
         if not eng or not label:
             continue
@@ -170,7 +170,7 @@ async def rebaseline_prompts(
     prompt_ids: list[UUID] | None = None,
 ) -> int:
     """Update last_baselined_at timestamp on prompts matching engine/client/ids.
-    
+
     Returns the count of updated prompts.
     """
     clauses: list[str] = ["is_active = true"]
@@ -196,7 +196,7 @@ async def rebaseline_prompts(
     """)
 
     result = await db.execute(stmt, params)
-    return int(result.rowcount or 0)
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 async def get_model_drift_summary(

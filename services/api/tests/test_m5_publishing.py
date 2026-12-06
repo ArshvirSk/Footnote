@@ -11,7 +11,6 @@ from uuid import uuid4
 import psycopg2
 import pytest
 from fastapi.testclient import TestClient
-
 from services.api.app.crypto import (
     decrypt_credentials,
     encrypt_credentials,
@@ -46,7 +45,7 @@ def client() -> Iterator[TestClient]:
 def _token(client: TestClient, email: str = "user_a@test.com") -> str:
     res = client.post("/api/v1/auth/dev-login", json={"email": email})
     assert res.status_code == 200, res.text
-    return res.json()["access_token"]
+    return str(res.json()["access_token"])
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -285,6 +284,7 @@ def test_feeds_builder_execution(client: TestClient, m5_site: str) -> None:
     conn.close()
 
     builder = FeedsBuilder(cid)
+    assert client.portal is not None
     summary = client.portal.call(builder.build)
 
     assert summary["pages_count"] >= 1
@@ -426,6 +426,7 @@ def test_post_publish_verification_and_prove_then_close(client: TestClient, m5_s
     conn.close()
 
     # 1. Run Publisher Worker
+    assert client.portal is not None
     pub_res = client.portal.call(run_publisher, {"verify_immediately": True}, item_id, cid)
     assert pub_res["status"] == "published"
     live_url = pub_res["url"]

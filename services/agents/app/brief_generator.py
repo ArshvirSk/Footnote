@@ -7,8 +7,7 @@ a deterministic template generator.
 
 from __future__ import annotations
 
-from typing import Any
-from uuid import UUID
+from typing import Any, cast
 
 import httpx
 from services.api.app.config import settings
@@ -264,7 +263,7 @@ Sample answers (brand absent):
         "completion_tokens": usage.get("completion_tokens", 0),
         "model": "gpt-5-mini",
     }
-    return brief_data
+    return cast(dict[str, Any], brief_data)
 
 
 def _generate_brief_template(
