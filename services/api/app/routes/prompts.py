@@ -1,10 +1,13 @@
 """Prompts CRUD + enriched list (sparkline, per-engine status) routes."""
 
+import csv
+import io
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from services.api.app.auth import (
     AuthUser,
@@ -253,6 +256,148 @@ async def create_prompt(
         funnel_stage=row.funnel_stage, lead_intent_score=row.lead_intent_score,
         engines=[EngineType(e) for e in row.engines], source=row.source, is_active=row.is_active
     )
+
+
+class PromptCsvImportRequest(BaseModel):
+    csv_text: str
+    engines: list[EngineType] = [EngineType.CHATGPT, EngineType.GEMINI, EngineType.PERPLEXITY, EngineType.GROK]
+
+
+class PromptCsvImportResponse(BaseModel):
+    created: int
+    skipped_duplicates: int
+    skipped_cap: int
+
+
+_STAGE_ALIASES = {
+    "awareness": "awareness",
+    "tofu": "awareness",
+    "consideration": "consideration",
+    "mofu": "consideration",
+    "decision": "decision",
+    "bofu": "decision",
+}
+
+
+@router.post("/import-csv", response_model=PromptCsvImportResponse)
+async def import_prompts_csv(
+    client_id: UUID,
+    body: PromptCsvImportRequest,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PromptCsvImportResponse:
+    """Bulk import prompts from CSV text (columns: text/prompt, kind, funnel_stage, lead_intent_score)."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    count_res = await db.execute(
+        text(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM prompts WHERE client_id = :cid AND is_active = true) as current_count,
+                LEAST(COALESCE((settings->'billing_limits'->>'max_prompts')::int, :cap), :cap) as max_prompts
+            FROM clients WHERE id = :cid
+            """
+        ),
+        {"cid": str(client_id), "cap": MAX_ACTIVE_PROMPTS},
+    )
+    cap_row = count_res.first()
+    if not cap_row:
+        raise HTTPException(status_code=404, detail="Client not found")
+    remaining = max(0, int(cap_row.max_prompts) - int(cap_row.current_count))
+
+    existing_rows = (
+        await db.execute(
+            text("SELECT lower(trim(text)) FROM prompts WHERE client_id = :cid AND is_active = true"),
+            {"cid": str(client_id)},
+        )
+    ).all()
+    seen = {str(r[0]) for r in existing_rows}
+
+    raw_lines = [line for line in body.csv_text.splitlines() if line.strip()]
+    reader = csv.reader(io.StringIO("\n".join(raw_lines)))
+    rows_list = list(reader)
+    if not rows_list:
+        return PromptCsvImportResponse(created=0, skipped_duplicates=0, skipped_cap=0)
+
+    first_cell = rows_list[0][0].strip().lower() if rows_list[0] else ""
+    if first_cell in {"text", "prompt", "query", "prompt_text"}:
+        rows_list = rows_list[1:]
+
+    created = 0
+    skipped_dups = 0
+    skipped_cap = 0
+    engine_vals = [e.value for e in body.engines]
+
+    for cols in rows_list:
+        if not cols or not cols[0].strip():
+            continue
+        p_text = cols[0].strip()
+        norm = p_text.lower()
+        if norm in seen:
+            skipped_dups += 1
+            continue
+        if remaining <= 0:
+            skipped_cap += 1
+            continue
+
+        kind = cols[1].strip() if len(cols) > 1 and cols[1].strip() in ("ai_prompt", "keyword") else "ai_prompt"
+        raw_stage = cols[2].strip().lower() if len(cols) > 2 and cols[2].strip() else ""
+        stage = _STAGE_ALIASES.get(raw_stage)
+        score: int | None = None
+        if len(cols) > 3 and cols[3].strip():
+            try:
+                score = max(0, min(100, int(cols[3].strip())))
+            except ValueError:
+                score = None
+
+        await db.execute(
+            text(
+                "INSERT INTO prompts (client_id, text, kind, funnel_stage, lead_intent_score, engines, source) "
+                "VALUES (:cid, :txt, :kind, :stage, :score, CAST(:engines AS engine_t[]), 'csv')"
+            ),
+            {
+                "cid": str(client_id),
+                "txt": p_text,
+                "kind": kind,
+                "stage": stage,
+                "score": score,
+                "engines": engine_vals,
+            },
+        )
+        seen.add(norm)
+        created += 1
+        remaining -= 1
+
+    await db.commit()
+    return PromptCsvImportResponse(created=created, skipped_duplicates=skipped_dups, skipped_cap=skipped_cap)
+
+
+@router.get("/export-csv", response_class=PlainTextResponse)
+async def export_prompts_csv(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PlainTextResponse:
+    """Export client prompts as CSV."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    rows = (
+        await db.execute(
+            text(
+                "SELECT text, kind, funnel_stage, lead_intent_score, is_active, source "
+                "FROM prompts WHERE client_id = :cid ORDER BY created_at DESC"
+            ),
+            {"cid": str(client_id)},
+        )
+    ).all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["prompt", "kind", "funnel_stage", "lead_intent_score", "is_active", "source"])
+    for r in rows:
+        writer.writerow([r.text, r.kind, r.funnel_stage or "", r.lead_intent_score or "", r.is_active, r.source or ""])
+    return PlainTextResponse(content=buf.getvalue(), media_type="text/csv")
 
 
 async def _require_persona(db: AsyncSession, client_id: UUID, persona_id: UUID) -> None:
