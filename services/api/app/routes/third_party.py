@@ -7,14 +7,11 @@ Status flow: todo → drafting → review → posted
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from services.api.app.auth import (
     AuthUser,
     MemberRole,
@@ -23,6 +20,8 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 

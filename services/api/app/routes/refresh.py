@@ -6,14 +6,11 @@ decay detection scanner, plus an endpoint to manually trigger a scan.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from services.api.app.auth import (
     AuthUser,
     MemberRole,
@@ -26,6 +23,8 @@ from services.workers.app.refresh_scanner import (
     approve_refresh_and_republish,
     scan_client_content,
 )
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
