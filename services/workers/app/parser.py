@@ -455,11 +455,79 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").lower() in ("1", "true", "yes")
 
 
+_DRIFT_PHRASES = (
+    "discontinued",
+    "shut down",
+    "out of business",
+    "no longer available",
+    "no longer exists",
+    "deprecated",
+    "defunct",
+    "scam",
+)
+
+
+def check_brand_accuracy(
+    answer_text: str,
+    brand_name: str,
+    brand_aliases: list[str] | None = None,
+    *,
+    banned_claims: list[str] | None = None,
+    products: list[Any] | None = None,
+    positioning: str | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Audit an AI answer mentioning the brand for banned claims and factual drift.
+
+    Returns ``(accuracy_status, hallucination_flags)`` where ``accuracy_status``
+    is one of ``accurate | drift | hallucination | unverified``.
+    """
+    if not answer_text:
+        return "unverified", []
+
+    lowered = answer_text.casefold()
+    flags: list[dict[str, Any]] = []
+
+    for claim in banned_claims or []:
+        c_norm = (claim or "").strip()
+        if c_norm and c_norm.casefold() in lowered:
+            flags.append(
+                {
+                    "kind": "banned_claim",
+                    "severity": "high",
+                    "detail": f"Answer contains banned claim: '{c_norm}'",
+                }
+            )
+
+    names = [n.strip().casefold() for n in [brand_name, *(brand_aliases or [])] if n and n.strip()]
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", answer_text)
+    for sent in sentences:
+        s_low = sent.casefold()
+        if any(n in s_low for n in names):
+            for phrase in _DRIFT_PHRASES:
+                if phrase in s_low:
+                    flags.append(
+                        {
+                            "kind": "negative_drift",
+                            "severity": "high",
+                            "detail": f"Negative/shutdown claim '{phrase}' near brand mention: {sent.strip()[:180]}",
+                        }
+                    )
+                    break
+
+    has_profile = bool((banned_claims or []) or (products or []) or (positioning and positioning.strip()))
+    if flags:
+        return "hallucination", flags
+    if not has_profile:
+        return "unverified", []
+    return "accurate", []
+
+
 __all__ = [
     "JUDGE_RULES_VERSION",
     "DomainInfo",
     "JudgeResult",
     "MentionMatch",
+    "check_brand_accuracy",
     "classify_domain",
     "evaluate_mention",
     "extract_citations",

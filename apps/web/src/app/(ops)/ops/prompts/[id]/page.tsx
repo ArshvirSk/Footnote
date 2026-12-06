@@ -69,6 +69,18 @@ function MentionBadges({ mentions }: { mentions: AnswerMention[] }) {
           {m.recommended && <span className="text-[10px] uppercase tracking-wide">recommended</span>}
           {m.sentiment && <span className="text-[10px]">· {m.sentiment}</span>}
           {m.linked && <span className="text-[10px]">· linked</span>}
+          {m.entity_kind === "brand" && m.accuracy_status && m.accuracy_status !== "unverified" && (
+            <span
+              className={`ml-1 px-1.5 rounded text-[10px] font-semibold uppercase ${
+                m.accuracy_status === "hallucination"
+                  ? "bg-rose-600 text-white"
+                  : "bg-emerald-600 text-white"
+              }`}
+              title={(m.hallucination_flags ?? []).map((f) => f.detail).join(" | ") || undefined}
+            >
+              {m.accuracy_status}
+            </span>
+          )}
         </span>
       ))}
     </div>
@@ -159,6 +171,32 @@ function AnswerCard({ answer, index }: { answer: PromptAnswer; index: number }) 
             answer.status === "succeeded" && <div className="text-xs text-slate-400">No raw text stored.</div>
           )}
 
+          {answer.search_queries && answer.search_queries.length > 0 && (
+            <div>
+              <div className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-1.5">
+                Query Fan-Out ({answer.search_queries.length} sub-queries searched)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {answer.search_queries.map((q, qi) => (
+                  <span key={`${q}-${qi}`} className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs">
+                    {q}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {answer.mentions.some((m) => (m.hallucination_flags ?? []).length > 0) && (
+            <div className="bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 space-y-1">
+              <div className="text-xs font-semibold text-rose-800 uppercase">Brand Accuracy / Hallucination Flags</div>
+              {answer.mentions.flatMap((m) => m.hallucination_flags ?? []).map((flag, fi) => (
+                <div key={fi} className="text-xs text-rose-700">
+                  • [{flag.kind}] {flag.detail}
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="grid md:grid-cols-2 gap-4">
             <div>
               <div className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-1.5">
@@ -199,6 +237,9 @@ export default function PromptDetailPage() {
   const [collecting, setCollecting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState("");
+  const [showCompare, setShowCompare] = useState(false);
+  const [leftRunId, setLeftRunId] = useState<string>("");
+  const [rightRunId, setRightRunId] = useState<string>("");
 
   const load = useCallback(
     async (windowDays: number, cid?: string) => {
@@ -442,7 +483,75 @@ export default function PromptDetailPage() {
             {d}d
           </button>
         ))}
+        {answers.length >= 2 && (
+          <button
+            onClick={() => {
+              if (!showCompare && answers.length >= 2) {
+                setLeftRunId(answers[0].id);
+                setRightRunId(answers[1].id);
+              }
+              setShowCompare((v) => !v);
+            }}
+            className={`px-2.5 py-1 rounded text-xs border transition ${
+              showCompare ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            {showCompare ? "Hide Compare" : "Compare Runs"}
+          </button>
+        )}
       </div>
+
+      {showCompare && answers.length >= 2 && (() => {
+        const left = answers.find((a) => a.id === leftRunId) ?? answers[0];
+        const right = answers.find((a) => a.id === rightRunId) ?? answers[1];
+        return (
+          <div className="bg-white border border-indigo-200 rounded-xl shadow-sm p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+                Side-by-Side Answer &amp; Citation Diff
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <select
+                  value={left.id}
+                  onChange={(e) => setLeftRunId(e.target.value)}
+                  className="px-2 py-1 border border-slate-200 rounded bg-slate-50"
+                >
+                  {answers.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.engine} · run {a.run_index} ({a.day ?? "—"})
+                    </option>
+                  ))}
+                </select>
+                <span className="text-slate-400 self-center">vs</span>
+                <select
+                  value={right.id}
+                  onChange={(e) => setRightRunId(e.target.value)}
+                  className="px-2 py-1 border border-slate-200 rounded bg-slate-50"
+                >
+                  {answers.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.engine} · run {a.run_index} ({a.day ?? "—"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="grid md:grid-cols-2 gap-4">
+              {[left, right].map((run, idx) => (
+                <div key={`${run.id}-${idx}`} className="border border-slate-200 rounded-lg p-3 bg-slate-50 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-700">
+                    <span className="capitalize">{run.engine.replace("_", " ")} · run {run.run_index}</span>
+                    <span className="text-slate-400">{run.citations.length} citations</span>
+                  </div>
+                  <div className="text-xs text-slate-700 whitespace-pre-wrap max-h-64 overflow-y-auto bg-white p-2.5 rounded border border-slate-100">
+                    {run.raw_text || "No response text"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="space-y-3">
         {answers.length === 0 ? (

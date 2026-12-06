@@ -36,6 +36,7 @@ from services.api.app.schemas import EngineType
 from services.workers.app.adapters import EngineNotConfiguredError, get_adapter
 from services.workers.app.embedder import embed_publication
 from services.workers.app.parser import (
+    check_brand_accuracy,
     classify_domain,
     extract_citations,
     find_mention,
@@ -371,7 +372,8 @@ async def collect_and_parse(
                 """
                 UPDATE answers SET status = :stat, mode = :mode, raw_text = :text, raw_json = :json,
                     model_label = :model, latency_ms = :lat, error = :err,
-                    collected_at = now(), attempts = :attempts
+                    attempts = :attempts, search_queries = CAST(:sq AS jsonb),
+                    collected_at = now()
                 WHERE id = :aid
                 """
             ),
@@ -381,6 +383,7 @@ async def collect_and_parse(
                 "json": json.dumps(raw_answer.raw_json) if raw_answer else None,
                 "model": raw_answer.model_label if raw_answer else None,
                 "lat": latency, "err": error, "attempts": max(attempts, 1 if error else 0),
+                "sq": json.dumps(getattr(raw_answer, "search_queries", []) if raw_answer else []),
                 "aid": answer_id,
             },
         )
@@ -493,21 +496,44 @@ async def _store_parsed_answer(*, answer_id: str, client_id: str, raw_answer: An
                 {"d": cdom},
             )
 
+        # Brand profile for hallucination / accuracy checking
+        bp_row = (
+            await conn.execute(
+                text("SELECT banned_claims, products, positioning FROM brand_profiles WHERE client_id = :cid"),
+                {"cid": client_id},
+            )
+        ).first()
+        banned_claims = list(bp_row.banned_claims or []) if bp_row and bp_row.banned_claims else []
+        bp_products = list(bp_row.products or []) if bp_row and bp_row.products else []
+        bp_positioning = bp_row.positioning if bp_row else None
+
         # Brand mention via the configured judge (aliases + fuzzy variants included);
         # linked = the answer cites our own domain.
         judge_res = await judge_mention(raw_answer.text, brand_name, aliases)
         if judge_res:
+            acc_status, h_flags = check_brand_accuracy(
+                raw_answer.text,
+                brand_name,
+                aliases,
+                banned_claims=banned_claims,
+                products=bp_products,
+                positioning=bp_positioning,
+            )
             await conn.execute(
                 text(
                     """
-                    INSERT INTO brand_mentions (answer_id, client_id, entity_kind, rank_in_answer, linked, recommended, sentiment, excerpt)
-                    VALUES (:aid, :cid, 'brand', :rank, :linked, :rec, :sent, :exc)
+                    INSERT INTO brand_mentions (
+                        answer_id, client_id, entity_kind, rank_in_answer, linked,
+                        recommended, sentiment, excerpt, accuracy_status, hallucination_flags
+                    )
+                    VALUES (:aid, :cid, 'brand', :rank, :linked, :rec, :sent, :exc, :acc, CAST(:hflags AS jsonb))
                     """
                 ),
                 {
                     "aid": answer_id, "cid": client_id, "rank": judge_res.rank_in_answer,
                     "linked": has_brand_citation, "rec": judge_res.recommended,
                     "sent": judge_res.sentiment, "exc": judge_res.excerpt,
+                    "acc": acc_status, "hflags": json.dumps(h_flags),
                 },
             )
 

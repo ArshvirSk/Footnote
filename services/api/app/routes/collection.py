@@ -306,6 +306,8 @@ class MentionOut(BaseModel):
     sentiment: str | None
     linked: bool
     excerpt: str | None
+    accuracy_status: str = "unverified"
+    hallucination_flags: list[dict[str, Any]] = []
 
 
 class AnswerOut(BaseModel):
@@ -323,6 +325,7 @@ class AnswerOut(BaseModel):
     judge_version: str | None
     mock: bool
     raw_text: str | None
+    search_queries: list[str] = []
     citations: list[CitationOut]
     mentions: list[MentionOut]
 
@@ -368,6 +371,7 @@ async def list_prompt_answers(
                 f"""
                 SELECT id, engine, run_index, status, geo, raw_text, model_label, latency_ms,
                        error, attempts, judge_version, raw_json,
+                       COALESCE(search_queries, '[]'::jsonb) AS search_queries,
                        to_char(run_day, 'YYYY-MM-DD') AS day,
                        to_char(collected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS collected_at
                 FROM answers a
@@ -399,7 +403,9 @@ async def list_prompt_answers(
         await db.execute(
             text(
                 """
-                SELECT answer_id, entity_kind, competitor_id, recommended, sentiment, linked, excerpt
+                SELECT answer_id, entity_kind, competitor_id, recommended, sentiment, linked, excerpt,
+                       COALESCE(accuracy_status, 'unverified') AS accuracy_status,
+                       COALESCE(hallucination_flags, '[]'::jsonb) AS hallucination_flags
                 FROM brand_mentions
                 WHERE answer_id IN :ids
                 """
@@ -429,6 +435,8 @@ async def list_prompt_answers(
                 sentiment=m.sentiment,
                 linked=bool(m.linked),
                 excerpt=m.excerpt,
+                accuracy_status=str(m.accuracy_status or "unverified"),
+                hallucination_flags=list(m.hallucination_flags or []),
             )
         )
 
@@ -451,6 +459,7 @@ async def list_prompt_answers(
                 judge_version=r.judge_version,
                 mock=bool((r.raw_json or {}).get("mock")) if isinstance(r.raw_json, dict) else False,
                 raw_text=r.raw_text,
+                search_queries=[str(q) for q in (r.search_queries or [])],
                 citations=cites_by_answer.get(aid, []),
                 mentions=mentions_by_answer.get(aid, []),
             )
