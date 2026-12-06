@@ -48,7 +48,7 @@ export default function MemosPage() {
 
   // Review feedback modal state
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
-  const [feedbackDecision, setFeedbackDecision] = useState<"revise" | "rejected">("revise");
+  const [feedbackDecision, setFeedbackDecision] = useState<"revise" | "reject">("revise");
   const [feedbackText, setFeedbackText] = useState("");
 
   const loadMemos = useCallback(
@@ -137,7 +137,7 @@ export default function MemosPage() {
     try {
       setActionLoading("approve");
       setError(null);
-      await memosApi.decideMemo(clientId, memoId, "approved");
+      await memosApi.decideMemo(clientId, memoId, "approve");
       setNotice("Executive memo approved!");
       const refreshed = await memosApi.getMemo(clientId, memoId);
       setSelectedMemo(refreshed);
@@ -178,7 +178,7 @@ export default function MemosPage() {
       setActionLoading("publish");
       setError(null);
       const res = await memosApi.publishMemo(clientId, memoId);
-      setNotice(`Memo published to client portal! (${res.published_url})`);
+      setNotice(`Memo published to client portal! (ID: ${res.memo_id})`);
       const refreshed = await memosApi.getMemo(clientId, memoId);
       setSelectedMemo(refreshed);
       await loadMemos(clientId);
@@ -197,7 +197,8 @@ export default function MemosPage() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `${exported.title.replace(/\s+/g, "_")}.md`);
+      const safeTitle = (selectedMemo?.title || "executive-memo").replace(/\s+/g, "_");
+      link.setAttribute("download", `${safeTitle}.md`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -212,7 +213,8 @@ export default function MemosPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const metrics = selectedMemo?.metrics_summary_json;
+  const metrics = selectedMemo?.metrics;
+  const memoBody = selectedMemo?.final_md || selectedMemo?.draft_md || "";
 
   return (
     <div className="space-y-6">
@@ -394,7 +396,7 @@ export default function MemosPage() {
                   {/* Actions / Export Bar */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
-                      onClick={() => handleCopyMarkdown(selectedMemo.markdown_body || "")}
+                      onClick={() => handleCopyMarkdown(memoBody)}
                       className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-medium transition inline-flex items-center gap-1.5 shadow-sm"
                     >
                       {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
@@ -415,27 +417,27 @@ export default function MemosPage() {
                 {metrics && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                      <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Visibility Rate</div>
+                      <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Mention Rate</div>
                       <div className="text-lg font-bold text-slate-900 mt-0.5">
-                        {metrics.visibility_pct != null ? `${Number(metrics.visibility_pct).toFixed(1)}%` : "—"}
+                        {metrics.mention_rate != null ? `${Number(metrics.mention_rate).toFixed(1)}%` : "—"}
                       </div>
                     </div>
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                       <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Won Gaps</div>
                       <div className="text-lg font-bold text-emerald-600 mt-0.5">
-                        {metrics.won_gaps_count ?? 0}
+                        {metrics.won_gaps ?? 0}
                       </div>
                     </div>
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                      <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Mentions Gained</div>
+                      <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Brand Citations</div>
                       <div className="text-lg font-bold text-indigo-600 mt-0.5">
-                        {metrics.mentions_count ?? 0}
+                        {metrics.brand_citations ?? 0}
                       </div>
                     </div>
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                       <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Content Shipped</div>
                       <div className="text-lg font-bold text-blue-600 mt-0.5">
-                        {metrics.published_count ?? 0}
+                        {metrics.content_shipped ?? 0}
                       </div>
                     </div>
                   </div>
@@ -444,9 +446,9 @@ export default function MemosPage() {
                 {/* Workflow Buttons Bar */}
                 <div className="flex items-center justify-between pt-3 border-t border-slate-200">
                   <div className="text-xs text-slate-500">
-                    {selectedMemo.published_url ? (
+                    {selectedMemo.published_at ? (
                       <span className="flex items-center gap-1 text-emerald-700 font-medium">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Portal URL: {selectedMemo.published_url}
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Published: {formatDateTime(selectedMemo.published_at)}
                       </span>
                     ) : (
                       <span>Requires editor sign-off before client release</span>
@@ -494,7 +496,7 @@ export default function MemosPage() {
 
               {/* Memo Body: Rendered Markdown */}
               <div className="p-8 prose prose-slate max-w-none text-sm leading-relaxed whitespace-pre-wrap font-sans text-slate-800 bg-white">
-                {selectedMemo.markdown_body || "No memo content available."}
+                {memoBody || "No memo content available."}
               </div>
             </div>
           )}

@@ -146,9 +146,9 @@ export default function OffSitePage() {
     try {
       await thirdPartyApi.createTask(clientId, {
         platform: newTaskPlatform,
-        thread_url: newTaskUrl,
+        target_url: newTaskUrl,
         thread_title: newTaskTitle || undefined,
-        prompt_context: newTaskContext || undefined,
+        brief: newTaskContext || undefined,
       });
       setShowNewTaskModal(false);
       setNewTaskUrl("");
@@ -168,7 +168,7 @@ export default function OffSitePage() {
       setError(null);
       const res = await thirdPartyApi.draftResponse(clientId, task.id);
       setNotice("AI value-first response draft generated!");
-      const updated = { ...task, response_draft: res.response_draft, status: "drafting" };
+      const updated = { ...task, draft: res.draft, status: "drafting" };
       setSelectedTask(updated);
       await loadTasks(clientId);
     } catch (err: any) {
@@ -183,7 +183,7 @@ export default function OffSitePage() {
     try {
       await thirdPartyApi.updateTask(clientId, task.id, {
         status: "posted",
-        posted_url: postedUrlInput || task.thread_url,
+        posted_url: postedUrlInput || task.target_url || undefined,
       });
       setNotice("Task marked as live & verified!");
       setSelectedTask(null);
@@ -211,8 +211,8 @@ export default function OffSitePage() {
     try {
       setDiscovering(true);
       setError(null);
-      const res = await outreachApi.discoverTargets(clientId, 20);
-      setNotice(`Discovered ${res.inserted} new high-authority AI citation domains!`);
+      const res = await outreachApi.discoverTargets(clientId, 30, 1);
+      setNotice(`Discovered ${res.targets_created} new high-authority AI citation domains!`);
       await loadTargets(clientId);
     } catch (err: any) {
       setError(err?.message || "Discovery failed");
@@ -254,7 +254,7 @@ export default function OffSitePage() {
     try {
       setDispatchingId(messageId);
       setError(null);
-      const res = await outreachApi.dispatchMessage(clientId, messageId, true);
+      const res = await outreachApi.dispatchMessage(clientId, messageId);
       setNotice(`Message dispatched successfully! (${res.detail})`);
       if (selectedTarget) {
         await handleViewTarget(selectedTarget.id);
@@ -447,23 +447,25 @@ export default function OffSitePage() {
                       {task.thread_title || "Discussion Thread"}
                     </h3>
 
-                    {task.prompt_context && (
+                    {task.brief && (
                       <p className="text-xs text-slate-500 line-clamp-2 bg-slate-50 p-2 rounded border border-slate-100">
-                        <strong className="text-slate-600 font-medium">Context:</strong> {task.prompt_context}
+                        <strong className="text-slate-600 font-medium">Context:</strong> {task.brief}
                       </p>
                     )}
 
-                    <div className="flex items-center gap-1 text-xs text-slate-500 truncate">
-                      <ExternalLink className="w-3.5 h-3.5 flex-shrink-0 text-slate-400" />
-                      <a
-                        href={task.thread_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-blue-600 hover:underline truncate"
-                      >
-                        {task.thread_url}
-                      </a>
-                    </div>
+                    {task.target_url && (
+                      <div className="flex items-center gap-1 text-xs text-slate-500 truncate">
+                        <ExternalLink className="w-3.5 h-3.5 flex-shrink-0 text-slate-400" />
+                        <a
+                          href={task.target_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-600 hover:underline truncate"
+                        >
+                          {task.target_url}
+                        </a>
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
@@ -473,10 +475,10 @@ export default function OffSitePage() {
                       className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-medium transition disabled:opacity-50"
                     >
                       <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                      <span>{draftingTaskId === task.id ? "Drafting…" : task.response_draft ? "Re-Draft" : "AI Draft"}</span>
+                      <span>{draftingTaskId === task.id ? "Drafting…" : task.draft ? "Re-Draft" : "AI Draft"}</span>
                     </button>
 
-                    {task.response_draft && (
+                    {task.draft && (
                       <button
                         onClick={() => setSelectedTask(task)}
                         className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-medium transition"
@@ -568,18 +570,12 @@ export default function OffSitePage() {
                       <td className="px-6 py-4">
                         <div className="font-semibold text-slate-900 flex items-center gap-2">
                           <Globe className="w-4 h-4 text-purple-600" />
-                          <span>{target.domain}</span>
+                          <span>{target.domain_name || "Unknown Domain"}</span>
                         </div>
-                        {target.target_url && (
-                          <a
-                            href={target.target_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs text-blue-600 hover:underline flex items-center gap-1 mt-0.5 truncate max-w-sm"
-                          >
-                            {target.target_url}
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
+                        {target.rationale && (
+                          <div className="text-xs text-slate-500 mt-0.5 truncate max-w-sm">
+                            {target.rationale}
+                          </div>
                         )}
                       </td>
                       <td className="px-6 py-4">
@@ -725,20 +721,22 @@ export default function OffSitePage() {
             </div>
 
             <div className="space-y-4">
-              <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-1">
-                <div className="text-slate-500">Live Thread:</div>
-                <a
-                  href={selectedTask.thread_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-600 hover:underline flex items-center gap-1 font-mono break-all"
-                >
-                  {selectedTask.thread_url}
-                  <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                </a>
-              </div>
+              {selectedTask.target_url && (
+                <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-1">
+                  <div className="text-slate-500">Live Thread:</div>
+                  <a
+                    href={selectedTask.target_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-600 hover:underline flex items-center gap-1 font-mono break-all"
+                  >
+                    {selectedTask.target_url}
+                    <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                  </a>
+                </div>
+              )}
 
-              {selectedTask.response_draft ? (
+              {selectedTask.draft ? (
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-semibold text-slate-700 uppercase flex items-center gap-1.5">
@@ -746,7 +744,7 @@ export default function OffSitePage() {
                       <span>AI Grounded Value-First Draft</span>
                     </label>
                     <button
-                      onClick={() => copyToClipboard(selectedTask.response_draft!, selectedTask.id)}
+                      onClick={() => copyToClipboard(selectedTask.draft!, selectedTask.id)}
                       className="text-xs text-blue-600 hover:underline flex items-center gap-1"
                     >
                       {copiedId === selectedTask.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -754,7 +752,7 @@ export default function OffSitePage() {
                     </button>
                   </div>
                   <div className="p-4 bg-slate-900 text-slate-100 rounded-xl text-sm font-sans whitespace-pre-wrap leading-relaxed">
-                    {selectedTask.response_draft}
+                    {selectedTask.draft}
                   </div>
                 </div>
               ) : (
@@ -806,7 +804,7 @@ export default function OffSitePage() {
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <Globe className="w-5 h-5 text-purple-600" />
-                <h3 className="font-semibold text-slate-900">{selectedTarget.domain}</h3>
+                <h3 className="font-semibold text-slate-900">{selectedTarget.domain_name || "Target Domain"}</h3>
                 <span className="text-xs px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 font-medium">
                   {selectedTarget.citation_frequency} AI Citations
                 </span>
@@ -859,17 +857,17 @@ export default function OffSitePage() {
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-sm text-slate-900">{msg.subject}</span>
                       <div className="flex items-center gap-2">
-                        {msg.status === "approved" ? (
+                        {msg.approval_status === "approved" && !msg.sent_at ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <Unlock className="w-3 h-3" /> Approved by Editor
                           </span>
-                        ) : msg.status === "sent" ? (
+                        ) : msg.sent_at ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
                             <Send className="w-3 h-3" /> Dispatched
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
-                            <Lock className="w-3 h-3" /> Gated (Requires Approval)
+                            <Lock className="w-3 h-3" /> Gated ({msg.approval_status || "pending"})
                           </span>
                         )}
                       </div>
@@ -884,7 +882,7 @@ export default function OffSitePage() {
 
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => copyToClipboard(msg.body, msg.id)}
+                          onClick={() => copyToClipboard(msg.body || "", msg.id)}
                           className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 rounded text-xs font-medium inline-flex items-center gap-1"
                         >
                           {copiedId === msg.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -892,7 +890,7 @@ export default function OffSitePage() {
                         </button>
 
                         {/* Dispatch Button with Hard Approval Gate Check */}
-                        {msg.status === "approved" && (
+                        {msg.approval_status === "approved" && !msg.sent_at && (
                           <button
                             onClick={() => handleDispatchMessage(msg.id)}
                             disabled={dispatchingId === msg.id}
@@ -903,7 +901,7 @@ export default function OffSitePage() {
                           </button>
                         )}
 
-                        {msg.status !== "approved" && msg.status !== "sent" && (
+                        {msg.approval_status !== "approved" && !msg.sent_at && (
                           <button
                             disabled
                             className="px-3 py-1 bg-slate-100 text-slate-400 rounded text-xs font-medium cursor-not-allowed inline-flex items-center gap-1"

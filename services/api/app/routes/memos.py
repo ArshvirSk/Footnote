@@ -6,15 +6,12 @@ memo_generator worker, including review/approval workflow.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from services.api.app.auth import (
     AuthUser,
     MemberRole,
@@ -24,6 +21,8 @@ from services.api.app.auth import (
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
 from services.workers.app.memo_generator import generate_client_memo
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
@@ -182,7 +181,6 @@ async def decide_memo(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Memo not found")
 
     if body.action == "approve":
-        final_md = memo[1]  # Use draft as final unless revised
         await db.execute(
             text("""
                 UPDATE memos
@@ -232,19 +230,43 @@ async def decide_memo(
             },
         )
     else:  # revise
-        if not body.revised_md:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "revised_md required for revise action")
+        if not body.revised_md and not body.comment:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "revised_md or comment required for revise action")
+        if body.revised_md:
+            await db.execute(
+                text("""
+                    UPDATE memos
+                    SET final_md = :revised_md, status = 'draft', reviewer_id = :reviewer
+                    WHERE id = :mid AND client_id = :cid
+                """),
+                {
+                    "mid": str(memo_id),
+                    "cid": str(client_id),
+                    "reviewer": str(user.user_id),
+                    "revised_md": body.revised_md,
+                },
+            )
+        else:
+            await db.execute(
+                text("""
+                    UPDATE memos
+                    SET status = 'draft', reviewer_id = :reviewer
+                    WHERE id = :mid AND client_id = :cid
+                """),
+                {"mid": str(memo_id), "cid": str(client_id), "reviewer": str(user.user_id)},
+            )
         await db.execute(
             text("""
-                UPDATE memos
-                SET final_md = :revised_md, status = 'draft', reviewer_id = :reviewer
-                WHERE id = :mid AND client_id = :cid
+                UPDATE approvals
+                SET status = 'changes_requested', reviewer_id = :reviewer, decided_at = now(),
+                    comment = :comment
+                WHERE subject_type = 'memo' AND subject_id = :mid AND client_id = :cid
             """),
             {
                 "mid": str(memo_id),
                 "cid": str(client_id),
                 "reviewer": str(user.user_id),
-                "revised_md": body.revised_md,
+                "comment": body.comment,
             },
         )
 

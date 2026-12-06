@@ -284,6 +284,8 @@ export interface AnswerMention {
   sentiment: string | null;
   linked: boolean;
   excerpt: string | null;
+  accuracy_status?: string;
+  hallucination_flags?: { kind: string; severity: string; detail: string }[];
 }
 
 export interface PromptAnswer {
@@ -301,6 +303,7 @@ export interface PromptAnswer {
   judge_version: string | null;
   mock: boolean;
   raw_text: string | null;
+  search_queries?: string[];
   citations: AnswerCitation[];
   mentions: AnswerMention[];
 }
@@ -572,6 +575,21 @@ export const audits = {
     api.get<DevBriefResponse>(`/clients/${clientId}/audits/${auditId}/brief`),
 };
 
+export interface BotTelemetryResponse {
+  client_id: string;
+  days: number;
+  total_hits: number;
+  by_bot: { bot_name: string; hits: number; last_seen: string | null }[];
+  top_paths: { path: string; hits: number }[];
+}
+
+export const edgeApi = {
+  botTelemetry: (clientId: string, days = 30) =>
+    api.get<BotTelemetryResponse>(`/clients/${clientId}/edge/bot-telemetry?days=${days}`),
+  llmsTxt: (clientId: string) =>
+    api.get<{ client_id: string; filename: string; content: string }>(`/clients/${clientId}/edge/llms-txt`),
+};
+
 const SELECTED_CLIENT_KEY = "footnote_client_id";
 
 export function getSelectedClientId(): string | null {
@@ -600,6 +618,15 @@ export const websites = {
     api.get<ClientSummary[]>(`/clients${includeDemo ? "?include_demo=true" : ""}`),
   setup: (id: string) => api.get<SetupResponse>(`/clients/${id}/setup`),
   dashboard: (id: string) => api.get<WebsiteDashboard>(`/clients/${id}/dashboard`),
+  autoCalibrate: (id: string, body?: { target_prompts?: number; run_audit?: boolean }) =>
+    api.post<{
+      client_id: string;
+      homepage_reachable: boolean;
+      profile_seeded: boolean;
+      prompts_created: number;
+      audit_id: string | null;
+      audit_score: number | null;
+    }>(`/clients/${id}/onboarding/auto-calibrate`, body ?? {}),
   brandProfile: {
     get: (id: string) => api.get<BrandProfile>(`/clients/${id}/brand-profile`),
     put: (id: string, profile: Omit<BrandProfile, "client_id" | "updated_at">) =>
@@ -636,6 +663,19 @@ export const promptsApi = {
     api.post<Prompt>(`/clients/${clientId}/prompts`, body),
   update: (clientId: string, promptId: string, body: Partial<Pick<Prompt, "text" | "is_active">>) =>
     api.patch<Prompt>(`/clients/${clientId}/prompts/${promptId}`, body),
+  importCsv: (clientId: string, csvText: string, engines?: EngineType[]) =>
+    api.post<{ created: number; skipped_duplicates: number; skipped_cap: number }>(
+      `/clients/${clientId}/prompts/import-csv`,
+      { csv_text: csvText, ...(engines ? { engines } : {}) },
+    ),
+  exportCsv: async (clientId: string): Promise<string> => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/clients/${clientId}/prompts/export-csv`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    return await res.text();
+  },
 };
 
 export const collectionApi = {
@@ -1005,18 +1045,17 @@ export const refreshApi = {
 export interface ThirdPartyTask {
   id: string;
   client_id: string;
-  platform: "reddit" | "quora" | "hackernews" | "forum" | string;
-  thread_url: string;
-  thread_title?: string;
-  prompt_context?: string;
-  status: "todo" | "drafting" | "review" | "posted" | string;
-  assigned_to?: string;
-  response_draft?: string;
-  posted_url?: string;
-  posted_at?: string;
-  due_at?: string;
-  created_at?: string;
-  updated_at?: string;
+  platform: "reddit" | "quora" | "hackernews" | "forum" | "other" | string;
+  target_url?: string | null;
+  thread_title?: string | null;
+  brief?: string | null;
+  draft?: string | null;
+  assignee?: string | null;
+  status: "todo" | "drafting" | "review" | "posted" | "archived" | string;
+  posted_url?: string | null;
+  due_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export const thirdPartyApi = {
@@ -1027,99 +1066,120 @@ export const thirdPartyApi = {
     const qs = q.toString();
     return api.get<ThirdPartyTask[]>(`/clients/${clientId}/third-party/tasks${qs ? `?${qs}` : ""}`);
   },
-  createTask: (clientId: string, body: { platform: string; thread_url: string; thread_title?: string; prompt_context?: string }) =>
-    api.post<ThirdPartyTask>(`/clients/${clientId}/third-party/tasks`, body),
+  createTask: (
+    clientId: string,
+    body: { platform: string; target_url?: string; thread_title?: string; brief?: string }
+  ) => api.post<ThirdPartyTask>(`/clients/${clientId}/third-party/tasks`, body),
   getTask: (clientId: string, taskId: string) =>
     api.get<ThirdPartyTask>(`/clients/${clientId}/third-party/tasks/${taskId}`),
   updateTask: (clientId: string, taskId: string, body: Partial<ThirdPartyTask>) =>
     api.patch<ThirdPartyTask>(`/clients/${clientId}/third-party/tasks/${taskId}`, body),
   deleteTask: (clientId: string, taskId: string) =>
     api.delete<{ status: string }>(`/clients/${clientId}/third-party/tasks/${taskId}`),
-  draftResponse: (clientId: string, taskId: string, instructions?: string) =>
-    api.post<{ status: string; response_draft: string }>(
+  draftResponse: (clientId: string, taskId: string, context?: string) =>
+    api.post<{ task_id: string; status: string; draft: string }>(
       `/clients/${clientId}/third-party/tasks/${taskId}/draft`,
-      { instructions }
+      context ? { context } : {}
     ),
 };
 
 export interface OutreachTarget {
   id: string;
   client_id: string;
-  domain: string;
-  target_url?: string;
-  status: "discovered" | "pitch_ready" | "contacted" | "won" | "declined" | string;
+  domain_id?: string | null;
+  domain_name?: string | null;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  rationale?: string | null;
+  status: "identified" | "contacted" | "replied" | "won" | "declined" | string;
   citation_frequency?: number;
-  relevance_notes?: string;
-  created_at?: string;
-  messages_count?: number;
+  created_at?: string | null;
 }
 
 export interface OutreachMessage {
   id: string;
   target_id: string;
-  pitch_type: string;
-  subject: string;
-  body: string;
-  status: "draft" | "pending_approval" | "approved" | "sent" | "rejected" | string;
-  approval_id?: string;
-  sent_at?: string;
-  created_at?: string;
+  client_id: string;
+  subject?: string | null;
+  body?: string | null;
+  approval_id?: string | null;
+  approval_status?: string | null;
+  sent_at?: string | null;
+  reply_status?: string | null;
+  created_at?: string | null;
 }
 
 export const outreachApi = {
-  discoverTargets: (clientId: string, limit?: number) =>
-    api.post<{ discovered: number; inserted: number }>(
-      `/clients/${clientId}/outreach/discover${limit ? `?limit=${limit}` : ""}`
+  discoverTargets: (clientId: string, days: number = 30, minCitations: number = 3) =>
+    api.post<{ targets_found: number; targets_created: number; top_domains: Array<Record<string, any>> }>(
+      `/clients/${clientId}/outreach/discover?days=${days}&min_citations=${minCitations}`
     ),
   listTargets: (clientId: string, status?: string) =>
     api.get<OutreachTarget[]>(`/clients/${clientId}/outreach/targets${status ? `?status=${status}` : ""}`),
-  createTarget: (clientId: string, body: { domain: string; target_url?: string; relevance_notes?: string }) =>
-    api.post<OutreachTarget>(`/clients/${clientId}/outreach/targets`, body),
+  createTarget: (
+    clientId: string,
+    body: { domain_name?: string; contact_name?: string; contact_email?: string; rationale?: string }
+  ) => api.post<OutreachTarget>(`/clients/${clientId}/outreach/targets`, body),
   getTarget: (clientId: string, targetId: string) =>
     api.get<OutreachTarget & { messages: OutreachMessage[] }>(`/clients/${clientId}/outreach/targets/${targetId}`),
   draftPitch: (clientId: string, targetId: string, pitchType?: string) =>
-    api.post<OutreachMessage>(`/clients/${clientId}/outreach/targets/${targetId}/draft-pitch`, { pitch_type: pitchType }),
-  dispatchMessage: (clientId: string, messageId: string, simulate: boolean = true) =>
-    api.post<{ status: string; message_id: string; detail: string }>(
-      `/clients/${clientId}/outreach/messages/${messageId}/dispatch`,
-      { simulate }
+    api.post<OutreachMessage>(`/clients/${clientId}/outreach/targets/${targetId}/draft-pitch`, {
+      pitch_type: pitchType ?? "resource_addition",
+    }),
+  dispatchMessage: (clientId: string, messageId: string) =>
+    api.post<{ status: string; message_id: string; sent_at?: string; detail: string }>(
+      `/clients/${clientId}/outreach/messages/${messageId}/dispatch`
     ),
 };
 
 export interface MemoRecord {
   id: string;
   client_id: string;
-  period_start: string;
-  period_end: string;
-  title?: string;
+  period_start?: string | null;
+  period_end?: string | null;
+  title?: string | null;
   status: "draft" | "review" | "approved" | "published" | "rejected" | string;
-  metrics_summary_json?: Record<string, any>;
-  markdown_body?: string;
-  published_url?: string;
-  published_at?: string;
-  created_at?: string;
-  reviewer_id?: string;
-  approval_status?: string;
+  metrics?: Record<string, any> | null;
+  draft_md?: string | null;
+  final_md?: string | null;
+  published_at?: string | null;
+  created_at?: string | null;
+  reviewer_id?: string | null;
 }
 
 export const memosApi = {
   listMemos: (clientId: string, status?: string) =>
     api.get<MemoRecord[]>(`/clients/${clientId}/memos${status ? `?status=${status}` : ""}`),
-  generateMemo: (clientId: string, days: number = 30) =>
-    api.post<{ status: string; memo_id: string; title: string }>(`/clients/${clientId}/memos/generate`, { days }),
+  generateMemo: (clientId: string, periodDays: number = 30) =>
+    api.post<{ id: string; memo_id: string; title: string; status: string }>(
+      `/clients/${clientId}/memos/generate`,
+      { period_days: periodDays }
+    ),
   getMemo: (clientId: string, memoId: string) =>
     api.get<MemoRecord>(`/clients/${clientId}/memos/${memoId}`),
-  decideMemo: (clientId: string, memoId: string, decision: "approved" | "rejected" | "revise", feedback?: string) =>
-    api.post<{ status: string; memo_id: string; new_status: string }>(
+  decideMemo: (
+    clientId: string,
+    memoId: string,
+    action: "approve" | "reject" | "revise",
+    comment?: string,
+    revisedMd?: string
+  ) =>
+    api.post<{ status: string; memo_id: string }>(
       `/clients/${clientId}/memos/${memoId}/decide`,
-      { decision, feedback }
+      { action, comment, revised_md: revisedMd }
     ),
   publishMemo: (clientId: string, memoId: string) =>
-    api.post<{ status: string; memo_id: string; published_url: string }>(
+    api.post<{ status: string; memo_id: string }>(
       `/clients/${clientId}/memos/${memoId}/publish`
     ),
-  exportMemo: (clientId: string, memoId: string) =>
-    api.get<{ memo_id: string; title: string; markdown: string }>(`/clients/${clientId}/memos/${memoId}/export`),
+  exportMemo: async (clientId: string, memoId: string): Promise<{ markdown: string }> => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/clients/${clientId}/memos/${memoId}/export`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    return { markdown: await res.text() };
+  },
 };
 
 export const me = () => api.get<Me>("/auth/me");
@@ -1428,7 +1488,18 @@ export const reportsApi = {
   list: (clientId: string) =>
     api.get<ExecutiveReportItem[]>(`/reports/${clientId}`),
   exportUrl: (reportId: string, format: "html" | "json" = "html") =>
-    `/api/v1/reports/${reportId}/export?format=${format}`,
+    `${API_BASE}/api/v1/reports/${reportId}/export?format=${format}`,
+  exportHtml: async (reportId: string): Promise<void> => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/reports/${reportId}/export?format=html`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    const html = await res.text();
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank");
+  },
 };
 
 export interface SearchSummary {
@@ -1445,6 +1516,8 @@ export interface SearchSummary {
   ai_engaged_sessions: number;
   ai_conversions: number;
   estimated_referral_value_usd: number;
+  is_synthetic?: boolean;
+  data_source?: string;
   attribution_disclaimer: string;
 }
 

@@ -7,16 +7,12 @@ explicit approval (approvals.status = 'approved') before they can be sent.
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from services.api.app.auth import (
     AuthUser,
     MemberRole,
@@ -25,6 +21,8 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
@@ -248,6 +246,42 @@ async def discover_outreach_targets(
         targets_created=targets_created,
         top_domains=top_domains,
     )
+
+
+@router.get("/targets/{target_id}")
+async def get_outreach_target(
+    client_id: UUID,
+    target_id: UUID,
+    user: AuthUser = Depends(require_roles(*OPS_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Get a single outreach target with its messages."""
+    await has_client_access(client_id, user, db)
+
+    res = await db.execute(
+        text("""
+            SELECT
+                ot.id, ot.client_id, ot.domain_id,
+                d.domain AS domain_name,
+                ot.contact_name, ot.contact_email, ot.rationale,
+                ot.citation_frequency, ot.status, CAST(ot.created_at AS text)
+            FROM outreach_targets ot
+            LEFT JOIN domains d ON d.id = ot.domain_id
+            WHERE ot.id = :tid AND ot.client_id = :cid
+        """),
+        {"tid": str(target_id), "cid": str(client_id)},
+    )
+    r = res.one_or_none()
+    if not r:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Outreach target not found")
+
+    messages = await list_outreach_messages(client_id, target_id, user=user, db=db)
+    target = OutreachTargetResponse(
+        id=r[0], client_id=r[1], domain_id=r[2], domain_name=r[3],
+        contact_name=r[4], contact_email=r[5], rationale=r[6],
+        citation_frequency=r[7] or 0, status=r[8], created_at=r[9],
+    )
+    return {**target.model_dump(mode="json"), "messages": [m.model_dump(mode="json") for m in messages]}
 
 
 # ───────────── Routes: Messages (with hard approval gate) ─────────────

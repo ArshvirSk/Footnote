@@ -117,7 +117,7 @@ export default function OpsDashboard() {
         title: `Executive Visibility Dossier — ${client.name}`,
         report_type: "visibility_audit",
       });
-      window.open(reportsApi.exportUrl(rep.id, "html"), "_blank");
+      await reportsApi.exportHtml(rep.id);
     } catch (err: any) {
       alert(err?.message || "Failed to generate executive report");
     } finally {
@@ -196,7 +196,7 @@ export default function OpsDashboard() {
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
           <div className="text-sm text-slate-500">Avg visibility 7d</div>
           <div className="text-2xl font-semibold text-slate-900 mt-1">
-            {avgVisibility !== null ? `${avgVisibility.toFixed(1)}%` : "—"}
+            {avgVisibility !== null ? `${(avgVisibility * 100).toFixed(1)}%` : "—"}
           </div>
           <div className="text-xs text-slate-400 mt-1">
             {withVisibility.length > 0 ? `${withVisibility.length} website(s) with collected data` : "no collected data yet"}
