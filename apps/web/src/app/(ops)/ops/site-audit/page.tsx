@@ -5,6 +5,7 @@ import { Bot, Download, Globe, Loader2, Play, RefreshCw } from "lucide-react";
 import {
   audits,
   clients,
+  edgeApi,
   getDefaultClientId,
   getSelectedClientId,
   setSelectedClientId,
@@ -13,6 +14,7 @@ import {
   type AuditFinding,
   type AuditRerunResponse,
   type AuditSpeed,
+  type BotTelemetryResponse,
   type Client,
   type RobotsBotRule,
 } from "../../../../lib/api";
@@ -180,11 +182,19 @@ export default function SiteAuditPage() {
   const [rerunning, setRerunning] = useState(false);
   const [briefBusy, setBriefBusy] = useState(false);
   const [busyFindingId, setBusyFindingId] = useState<string | null>(null);
+  const [botTelemetry, setBotTelemetry] = useState<BotTelemetryResponse | null>(null);
+  const [llmsPreview, setLlmsPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function refresh(id: string) {
-    const list = await audits.list(id);
+    const [list, telemetry, llms] = await Promise.all([
+      audits.list(id),
+      edgeApi.botTelemetry(id, 30).catch(() => null),
+      edgeApi.llmsTxt(id).catch(() => null),
+    ]);
     setHistory(list);
+    setBotTelemetry(telemetry);
+    setLlmsPreview(llms?.content ?? null);
     if (list.length > 0 && list[0].finished_at) {
       setDetail(await audits.get(id, list[0].id));
     } else {
@@ -500,6 +510,55 @@ export default function SiteAuditPage() {
           </div>
         </div>
       )}
+
+      {/* Edge AI Crawler Hit Telemetry & llms.txt Preview */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-medium text-slate-900">Live Edge AI Crawler Hits (30d)</h2>
+            <span className="text-xs text-slate-400">{botTelemetry?.total_hits ?? 0} total hits</span>
+          </div>
+          {!botTelemetry || botTelemetry.by_bot.length === 0 ? (
+            <div className="text-xs text-slate-400">
+              No edge crawler telemetry recorded yet. Connect the Cloudflare Feeds worker to track GPTBot, ClaudeBot, and PerplexityBot hits live.
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {botTelemetry.by_bot.map((b) => (
+                <div key={b.bot_name} className="flex items-center justify-between text-xs border-b border-slate-50 py-1.5">
+                  <span className="font-medium text-slate-800">{b.bot_name}</span>
+                  <span className="text-slate-600 font-semibold">{b.hits} hit(s)</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-medium text-slate-900">Generated llms.txt Preview</h2>
+            {llmsPreview && (
+              <button
+                onClick={() => {
+                  const blob = new Blob([llmsPreview], { type: "text/plain;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement("a");
+                  link.href = url;
+                  link.download = "llms.txt";
+                  link.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="text-xs text-blue-600 hover:underline font-medium"
+              >
+                Download llms.txt
+              </button>
+            )}
+          </div>
+          <pre className="text-xs text-slate-700 bg-slate-50 border border-slate-100 rounded-lg p-3 max-h-48 overflow-auto whitespace-pre-wrap font-mono">
+            {llmsPreview || "Add brand positioning and publish content to generate /llms.txt."}
+          </pre>
+        </div>
+      </div>
 
       {/* History + crawled pages */}
       {detail && (

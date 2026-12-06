@@ -16,10 +16,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from services.api.app.auth import AuthUser, get_current_user, has_client_access
+from services.api.app.auth import AuthUser, MemberRole, get_current_user, has_client_access, require_roles
 from services.api.app.config import settings
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.onboarding import auto_calibrate_website
 from services.api.app.schemas import ChecklistItemResponse
 from services.api.app.website_status import (
     SETUP_TOTAL,
@@ -602,3 +603,37 @@ async def get_dashboard(
         recent_wins=wins,
         correlation_note=CORRELATION_NOTE,
     )
+
+
+class AutoCalibrateRequest(BaseModel):
+    target_prompts: int = 12
+    run_audit: bool = True
+
+
+class AutoCalibrateResponse(BaseModel):
+    client_id: UUID
+    homepage_reachable: bool
+    profile_seeded: bool
+    prompts_created: int
+    audit_id: str | None = None
+    audit_score: float | None = None
+
+
+@router.post("/onboarding/auto-calibrate", response_model=AutoCalibrateResponse)
+async def auto_calibrate(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    body: AutoCalibrateRequest | None = None,
+) -> AutoCalibrateResponse:
+    """1-click auto-calibration: seed brand profile, starter prompts, and initial technical audit."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    req = body or AutoCalibrateRequest()
+    res = await auto_calibrate_website(
+        db,
+        client_id,
+        target_prompts=max(1, min(req.target_prompts, 30)),
+        run_audit=req.run_audit,
+    )
+    return AutoCalibrateResponse(**res)

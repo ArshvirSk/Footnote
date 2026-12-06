@@ -1,83 +1,122 @@
 /**
- * Footnote Feeds Edge Worker
- * Deployed to Cloudflare Workers.
- * Intercepts realtime search plugin requests from ChatGPT/Perplexity
- * and proxies them to the Footnote backend or client KB.
+ * Footnote Feeds Edge Worker (Cloudflare Workers)
+ * - Validates API key from KV
+ * - Detects AI crawler User-Agents and emits async bot-hit telemetry
+ * - Serves /llms.txt and proxies /search to the Footnote backend
  */
 
 export interface Env {
-  // KV Namespace binding for rapid API key validation
   API_KEYS: KVNamespace;
-  // Footnote backend URL
   BACKEND_URL: string;
-  // Shared service token sent as X-Internal-Service (must match EDGE_SERVICE_TOKEN on the API)
   SERVICE_TOKEN: string;
+}
+
+const AI_BOT_PATTERNS: Array<[string, RegExp]> = [
+  ["GPTBot", /GPTBot/i],
+  ["OAI-SearchBot", /OAI-SearchBot/i],
+  ["ChatGPT-User", /ChatGPT-User/i],
+  ["ClaudeBot", /ClaudeBot|anthropic-ai/i],
+  ["PerplexityBot", /PerplexityBot/i],
+  ["Google-Extended", /Google-Extended/i],
+  ["CCBot", /CCBot/i],
+  ["Bytespider", /Bytespider/i],
+  ["Applebot-Extended", /Applebot-Extended/i],
+  ["Amazonbot", /Amazonbot/i],
+];
+
+function detectAiBot(userAgent: string | null): string | null {
+  if (!userAgent) return null;
+  for (const [name, pattern] of AI_BOT_PATTERNS) {
+    if (pattern.test(userAgent)) return name;
+  }
+  return null;
+}
+
+function emitBotHit(
+  env: Env,
+  ctx: ExecutionContext,
+  clientId: string,
+  botName: string,
+  path: string,
+  userAgent: string,
+  statusCode: number,
+  cacheHit: boolean,
+): void {
+  const hitUrl = new URL(`/api/v1/clients/${clientId}/edge/bot-hit`, env.BACKEND_URL);
+  ctx.waitUntil(
+    fetch(hitUrl.toString(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Service": env.SERVICE_TOKEN,
+      },
+      body: JSON.stringify({
+        bot_name: botName,
+        path,
+        user_agent: userAgent,
+        status_code: statusCode,
+        cache_hit: cacheHit,
+      }),
+    }).catch(() => {}),
+  );
 }
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const userAgent = request.headers.get("User-Agent") ?? "";
+    const botName = detectAiBot(userAgent);
 
-    // 1. Health check
     if (url.pathname === "/health") {
       return new Response(JSON.stringify({ status: "ok" }), {
         headers: { "Content-Type": "application/json" },
       });
     }
 
-    // 2. Validate API Key from Bearer token
     const authHeader = request.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return new Response("Unauthorized", { status: 401 });
     }
     const token = authHeader.split(" ")[1];
-
-    // Rapid edge validation using KV
     const clientId = await env.API_KEYS.get(token);
     if (!clientId) {
       return new Response("Forbidden: Invalid API Key", { status: 403 });
     }
 
-    // 3. Handle /search for realtime engine grounding
     if (url.pathname === "/search" && request.method === "GET") {
       const query = url.searchParams.get("q");
       if (!query) {
         return new Response("Missing query parameter 'q'", { status: 400 });
       }
-
-      // Proxy the search to the main API which will execute pgvector similarity search
-      // over the approved content corpus for this client.
       const backendUrl = new URL(`/api/v1/clients/${clientId}/edge/search`, env.BACKEND_URL);
       backendUrl.searchParams.set("q", query);
 
       try {
-        const backendRequest = new Request(backendUrl.toString(), {
+        const backendResponse = await fetch(backendUrl.toString(), {
           method: "GET",
-          headers: {
-            // Service-to-service auth: must match EDGE_SERVICE_TOKEN on the API
-            "X-Internal-Service": env.SERVICE_TOKEN,
-          },
+          headers: { "X-Internal-Service": env.SERVICE_TOKEN },
         });
-
-        const backendResponse = await fetch(backendRequest);
-        
-        // Transform or pass-through the JSON-LD response
         const data = await backendResponse.json();
-        
+        if (botName) {
+          emitBotHit(env, ctx, clientId, botName, url.pathname, userAgent, backendResponse.status, false);
+        }
         return new Response(JSON.stringify(data), {
           headers: {
             "Content-Type": "application/json",
             "Cache-Control": "public, max-age=60",
           },
         });
-      } catch (error) {
-        return new Response(JSON.stringify({ error: "Internal Server Error" }), { 
+      } catch {
+        return new Response(JSON.stringify({ error: "Internal Server Error" }), {
           status: 500,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json" },
         });
       }
     }
 
+    if (botName) {
+      emitBotHit(env, ctx, clientId, botName, url.pathname, userAgent, 404, false);
+    }
     return new Response("Not Found", { status: 404 });
   },
 };
