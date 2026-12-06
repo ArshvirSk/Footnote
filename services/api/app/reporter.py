@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -26,7 +26,6 @@ def _build_report_html(
     vis = metrics_summary.get("overall_visibility_pct", 0.0)
     prompts_count = metrics_summary.get("total_prompts", 0)
     gaps_count = metrics_summary.get("total_gaps", 0)
-    citations_count = metrics_summary.get("total_citations", 0)
 
     engines = metrics_summary.get("engines_breakdown", {})
     engine_rows = "".join(

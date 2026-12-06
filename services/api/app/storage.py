@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
-import os
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -110,10 +108,7 @@ class StorageService:
         content_type: str = "application/json",
     ) -> dict[str, Any]:
         """Store raw artifact data into storage and return canonical reference."""
-        if isinstance(data, str):
-            payload = data.encode("utf-8")
-        else:
-            payload = data
+        payload = data.encode("utf-8") if isinstance(data, str) else data
 
         _IN_MEMORY_ARTIFACTS[key] = (payload, content_type, datetime.now(UTC))
         return {

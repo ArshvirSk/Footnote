@@ -18,9 +18,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from services.agents.app.brief_generator import generate_brief_from_gap
 from services.agents.app.draft_generator import generate_draft_from_brief
 from services.api.app.auth import (
@@ -32,6 +29,8 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
@@ -205,6 +204,8 @@ async def create_brief(
         },
     )
     row = res.first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Brief insert failed")
     brief_id = row.id
 
     # Link target prompts
@@ -250,13 +251,13 @@ async def generate_brief(
     try:
         result = await generate_brief_from_gap(str(client_id), str(body.gap_id))
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except Exception as e:
         logger.error("brief_generator_failed", error=str(e), client_id=str(client_id), gap_id=str(body.gap_id))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Brief generation failed: {e}",
-        )
+        ) from e
 
     # Automatically open an approval gate for this newly generated brief
     brief_id = result["brief_id"]
@@ -414,13 +415,13 @@ async def generate_draft(
             str(body.content_item_id) if body.content_item_id else None,
         )
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except Exception as e:
         logger.error("draft_generator_failed", error=str(e), client_id=str(client_id), brief_id=str(body.brief_id))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Draft generation failed: {e}",
-        )
+        ) from e
 
     logger.info(
         "draft_generated_via_api",
@@ -538,6 +539,8 @@ async def create_content_item(
         },
     )
     row = res.first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Content item insert failed")
     item_id = row.id
 
     for pid in body.prompt_ids:
@@ -802,6 +805,8 @@ async def update_content_item(
     res = await db.execute(text(query), params)
     row = res.first()
     await db.commit()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Content item not found")
 
     logger.info("content_item_updated", item_id=str(item_id), status=row.status)
     return {"id": str(item_id), "status": row.status}
@@ -956,6 +961,8 @@ async def create_version(
         },
     )
     vrow = ins_res.first()
+    if vrow is None:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Version insert failed")
     version_id = vrow.id
 
     # Update item pointer to new version and reset status to in_review
@@ -1170,12 +1177,11 @@ async def action_approval(
                     text("UPDATE content_items SET status = 'in_review' WHERE id = :iid"),
                     {"iid": str(ci_row.content_item_id)},
                 )
-    elif subject_type == "brief":
-        if new_status == "approved":
-            await db.execute(
-                text("UPDATE content_briefs SET status = 'approved' WHERE id = :bid"),
-                {"bid": str(subject_id)},
-            )
+    elif subject_type == "brief" and new_status == "approved":
+        await db.execute(
+            text("UPDATE content_briefs SET status = 'approved' WHERE id = :bid"),
+            {"bid": str(subject_id)},
+        )
 
     await db.commit()
 
