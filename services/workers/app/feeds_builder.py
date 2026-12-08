@@ -25,8 +25,8 @@ from sqlalchemy import text
 
 logger = get_logger(__name__)
 
-# Default directory for static site builds
-FEEDS_BUILD_BASE = Path(__file__).resolve().parents[4] / "scratch" / "feeds"
+# Default directory for static site builds (<repo_root>/scratch/feeds)
+FEEDS_BUILD_BASE = Path(__file__).resolve().parents[3] / "scratch" / "feeds"
 
 
 DEFAULT_THEME_CSS = """
@@ -165,10 +165,15 @@ class FeedsBuilder:
             items = items_res.fetchall()
 
         client_name = client_row.client_name or "Footnote Client"
-        domain = client_row.custom_domain or client_row.domain or "feeds.footnote.ai"
+        domain = str(client_row.custom_domain or client_row.domain or "feeds.footnote.ai").strip()
         mount_path = (client_row.mount_path or "/feeds").rstrip("/")
         theme_css = client_row.theme_css or DEFAULT_THEME_CSS
-        base_url = f"https://{domain}{mount_path}"
+        if domain.startswith(("http://", "https://")):
+            base_url = f"{domain.rstrip('/')}/feeds/{self.client_id}"
+        elif domain.startswith(("localhost", "127.0.0.1")):
+            base_url = f"http://{domain}/feeds/{self.client_id}"
+        else:
+            base_url = f"https://{domain}{mount_path}"
 
         rendered_pages: list[dict[str, str]] = []
 

@@ -10,7 +10,7 @@ import hmac
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from services.api.app.auth import AuthUser, get_current_user, has_client_access
 from services.api.app.config import settings
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/clients/{client_id}/edge", tags=["edge"])
+feeds_public_router = APIRouter(tags=["feeds-public"])
 
 
 async def require_edge_service(
@@ -233,3 +234,23 @@ async def preview_llms_txt(
         lines.append(f"- [Homepage](https://{c_row.primary_domain})")
     lines.append("")
     return {"client_id": str(client_id), "filename": "llms.txt", "content": "\n".join(lines)}
+
+
+@feeds_public_router.get("/feeds/{client_id}/{filename}")
+async def serve_built_feed_file(client_id: UUID, filename: str) -> Response:
+    """Serve pre-rendered Hosted Edge Feeds HTML/sitemap over HTTP cleanly for real verification."""
+    from pathlib import Path
+
+    from services.workers.app.feeds_builder import FEEDS_BUILD_BASE
+
+    safe_name = Path(filename).name
+    if safe_name != filename or not safe_name.endswith((".html", ".xml")):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid feed filename")
+
+    base_dir = (FEEDS_BUILD_BASE / str(client_id)).resolve()
+    target_path = (base_dir / safe_name).resolve()
+    if not str(target_path).startswith(str(base_dir)) or not target_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feed page not found")
+
+    media_type = "application/xml" if safe_name.endswith(".xml") else "text/html; charset=utf-8"
+    return Response(content=target_path.read_text(encoding="utf-8"), media_type=media_type)

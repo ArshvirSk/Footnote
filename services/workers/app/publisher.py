@@ -198,10 +198,17 @@ async def run_publisher(ctx: dict[str, Any], draft_id: str, client_id: str) -> d
 
         elif target_kind == "feeds":
             slug = slugify(title)
-            site_domain = config.get("custom_domain") or client_domain or "feeds.footnote.ai"
-            mount = config.get("mount_path", "/feeds").rstrip("/")
+            site_domain = str(
+                config.get("custom_domain") or config.get("subdomain") or client_domain or "feeds.footnote.ai"
+            ).strip()
+            mount = str(config.get("mount_path", "/feeds")).rstrip("/")
             external_id = f"feeds-{slug}"
-            live_url = f"https://{site_domain}{mount}/{slug}.html"
+            if site_domain.startswith(("http://", "https://")):
+                live_url = f"{site_domain.rstrip('/')}/feeds/{client_id}/{slug}.html"
+            elif site_domain.startswith(("localhost", "127.0.0.1")):
+                live_url = f"http://{site_domain}/feeds/{client_id}/{slug}.html"
+            else:
+                live_url = f"https://{site_domain}{mount}/{slug}.html"
 
             # Mark item as published so feeds builder includes it in render
             async with engine.begin() as conn:
@@ -336,8 +343,9 @@ async def run_publisher(ctx: dict[str, Any], draft_id: str, client_id: str) -> d
             )
 
         # 6. Schedule Post-Publish Verification
-        # In test / in-memory mode: defer by 0.1s; in production 300s
-        defer_seconds = 0.1 if ctx.get("verify_immediately") else 60.0
+        # In test / in-process mode: verify quickly (0.2s); in production arq mode defer 60s
+        in_proc = type(ctx.get("redis")).__name__ == "InProcessQueue"
+        defer_seconds = 0.1 if ctx.get("verify_immediately") else (0.2 if in_proc else 60.0)
         if "redis" in ctx and hasattr(ctx["redis"], "enqueue_job"):
             try:
                 await ctx["redis"].enqueue_job(
@@ -414,8 +422,8 @@ async def verify_publication(ctx: dict[str, Any], client_id: str, draft_id: str,
                     is_live = True
                     status_code = 200
                     error_msg = None
-                elif settings.allow_mock_engines or "example.com" in url or "localhost" in url or "footnote" in url:
-                    # Synthetic verification for mock URLs
+                elif settings.allow_mock_engines or "example.com" in url:
+                    # Explicit synthetic verification only when mock mode or example.com test domains are used
                     is_live = True
                     status_code = 200
                     jsonld_valid = True
@@ -468,8 +476,16 @@ async def verify_publication(ctx: dict[str, Any], client_id: str, draft_id: str,
                             )
                         WHERE client_id = :cid
                           AND (status = 'open' OR status = 'in_progress')
-                          AND prompt_id IN (
-                            SELECT prompt_id FROM content_prompt_map WHERE content_item_id = :did
+                          AND (
+                              prompt_id IN (
+                                SELECT prompt_id FROM content_prompt_map WHERE content_item_id = :did
+                              )
+                              OR id IN (
+                                SELECT unnest(cb.gap_ids)
+                                FROM content_items ci
+                                JOIN content_briefs cb ON cb.id = ci.brief_id
+                                WHERE ci.id = :did AND cb.gap_ids IS NOT NULL
+                              )
                           )
                         RETURNING id
                         """

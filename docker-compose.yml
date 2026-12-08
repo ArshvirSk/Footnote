@@ -26,5 +26,39 @@ services:
       timeout: 3s
       retries: 5
 
+  wordpress_db:
+    image: mysql:8.0
+    profiles: ["wordpress"]
+    environment:
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wp
+      MYSQL_PASSWORD: CHANGE_ME_WP_DEV_PASSWORD
+      MYSQL_ROOT_PASSWORD: CHANGE_ME_WP_ROOT_PASSWORD
+    volumes:
+      - wp_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  wordpress:
+    image: wordpress:6.7-php8.2-apache
+    profiles: ["wordpress"]
+    depends_on:
+      wordpress_db:
+        condition: service_healthy
+    ports:
+      - "8081:80"
+    environment:
+      WORDPRESS_DB_HOST: wordpress_db:3306
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: CHANGE_ME_WP_DEV_PASSWORD
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - wp_data:/var/www/html
+
 volumes:
   pgdata:
+  wp_db_data:
+  wp_data:
