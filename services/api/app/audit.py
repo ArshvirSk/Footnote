@@ -823,5 +823,63 @@ def _page_urls(sitemap_text: str) -> list[str]:
     return [u for u in _all_locs(sitemap_text) if u.startswith("http") and _looks_like_html(u)]
 
 
+async def audit_rule_on_target(
+    *,
+    rule: str,
+    target_url: str,
+    base_url: str,
+    entity_names: list[str] | None = None,
+    pagespeed_key: str = "",
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[bool, str]:
+    """Targeted single-rule verification (1-request check without crawling the whole site).
+
+    Returns ``(passed, detail)`` by reusing the deterministic rule engine on
+    the specific URL or site file backing ``rule``.
+    """
+    base = base_url.rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        base = "https://" + base
+    target = target_url or base
+    findings: list[Finding] = []
+
+    async with httpx.AsyncClient(
+        timeout=FETCH_TIMEOUT,
+        follow_redirects=True,
+        transport=transport,
+        headers={"User-Agent": "FootnoteAuditBot/0.1"},
+    ) as client:
+        if rule in ("missing_robots", "robots_disallow_all", "ai_bot_blocked", "robots_missing_sitemap"):
+            st, txt, _ = await _fetch(client, f"{base}/robots.txt")
+            _audit_robots(base, st, txt, findings)
+        elif rule in ("missing_sitemap", "empty_sitemap"):
+            st, txt, _ = await _fetch(client, f"{base}/sitemap.xml")
+            _audit_site_files(base, 200, "User-agent: *\nAllow: /\n", st, txt, 200, findings)
+        elif rule == "missing_llms_txt":
+            st, _, _ = await _fetch(client, f"{base}/llms.txt")
+            if st != 200:
+                findings.append(Finding("llms_txt", "medium", "missing_llms_txt", f"/llms.txt returned {st}", f"{base}/llms.txt"))
+        elif rule in ("pagespeed_score_low", "slow_lcp", "high_cls"):
+            if not pagespeed_key:
+                return False, "PAGESPEED_API_KEY not configured — cannot re-verify Lighthouse rule individually."
+            payload, reason = await _fetch_pagespeed(client, target, pagespeed_key)
+            if payload is None:
+                return False, f"PageSpeed check unavailable: {reason or 'error'}"
+            _speed_findings(payload, target, findings)
+        else:
+            st, html, ms = await _fetch(client, target)
+            if st is None or st >= 400:
+                findings.append(Finding("meta", "critical", "unreachable_homepage", f"{target} returned HTTP {st}", target))
+                if rule != "unreachable_homepage":
+                    return False, f"Target {target} returned HTTP {st}; could not verify rule '{rule}'."
+            else:
+                _audit_home_insights(target, html, findings, ms, entity_names)
+
+    matching = [f for f in findings if f.rule == rule]
+    if matching:
+        return False, matching[0].detail
+    return True, f"Rule '{rule}' passed live verification on {target}."
+
+
 # Re-export audit trail helper for unified access
 

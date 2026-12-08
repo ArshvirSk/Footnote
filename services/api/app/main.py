@@ -1,10 +1,11 @@
 """FastAPI application entry point."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from services.api.app.config import settings
 from services.api.app.logging import get_logger, setup_logging
 from services.api.app.routes import (
@@ -19,6 +20,7 @@ from services.api.app.routes import (
     content,
     edge,
     entities,
+    fix,
     gaps,
     health,
     integrations,
@@ -64,16 +66,42 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — allow the Next.js frontend
+_allowed_origins = [
+    o.strip() for o in settings.cors_origins.split(",") if o.strip()
+] or ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+
+@app.middleware("http")
+async def add_security_headers(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Attach baseline security headers on all API responses."""
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception("unhandled_request_error", path=request.url.path)
+        response = JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error"},
+        )
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path.startswith("/api/v1/auth"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# CORS — registered AFTER custom http middleware so it wraps all responses
+# (including caught 500 JSON responses) on the outermost layer.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Internal-Service", "Stripe-Signature"],
 )
 
 # Mount routes
@@ -92,6 +120,7 @@ app.include_router(publishing.router, prefix="/api/v1")
 app.include_router(edge.router, prefix="/api/v1")
 app.include_router(billing.router, prefix="/api/v1")
 app.include_router(gaps.router, prefix="/api/v1")
+app.include_router(fix.router, prefix="/api/v1")
 app.include_router(audits.router, prefix="/api/v1")
 app.include_router(websites.router, prefix="/api/v1")
 app.include_router(brand.router, prefix="/api/v1")
