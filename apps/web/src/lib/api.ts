@@ -20,10 +20,53 @@ export function setToken(token: string): void {
 }
 
 export function clearToken(): void {
-  window.localStorage.removeItem(TOKEN_KEY);
+  if (typeof window !== "undefined") {
+    window.localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+export function logout(redirectTo = "/login"): void {
+  clearToken();
+  if (typeof window !== "undefined") {
+    window.location.href = redirectTo;
+  }
 }
 
 export type EngineType = "chatgpt" | "gemini" | "perplexity" | "claude" | "grok" | "google_aio";
+export type ActionKind = "DO" | "DRAFT" | "MARK";
+
+export interface ActionPreviewPayload {
+  dry_run: boolean;
+  action_key: string;
+  title: string;
+  kind: ActionKind;
+  summary: string;
+  what_will_happen: string[];
+  what_will_not_change: string[];
+  counts: Record<string, number | string>;
+  estimated_api_calls: number;
+  estimated_cost_usd: number;
+  estimated_seconds: number;
+  publishes_externally: boolean;
+  publish_target_detail?: string | null;
+  reversible: boolean;
+  reversibility_note: string;
+  warnings?: string[];
+}
+
+export interface ClientActivityItem {
+  id: string;
+  at: string;
+  actor: string;
+  kind: ActionKind;
+  title: string;
+  summary: string;
+  status: string;
+  cost_usd: number | null;
+  tokens: number | null;
+  href: string | null;
+  source: string;
+}
 
 export interface Client {
   id: string;
@@ -172,8 +215,14 @@ export interface Gap {
   prompt_text: string | null;
   gap_type: "slipped" | "competitor_cited" | string;
   details: Record<string, unknown>;
-  status: "open" | "in_progress" | "won" | "dismissed" | string;
+  status: "open" | "in_progress" | "verified_published" | "won" | "dismissed" | string;
   detected_at: string | null;
+  ignore_reason?: string | null;
+  manual_override?: boolean;
+  manual_override_reason?: string | null;
+  verification_result?: "verified_fixed" | "still_present" | "regressed" | null;
+  verification_detail?: string | null;
+  verification_checked_at?: string | null;
 }
 
 // ──── Milestone 2: prompts, collection, research, tracking ────
@@ -257,6 +306,7 @@ export interface CollectionHealth {
   failures: FailedRun[];
   last_collection_at: string | null;
   mock_mode: boolean;
+  configured_engines?: EngineType[];
 }
 
 export interface RunNowResponse {
@@ -420,6 +470,9 @@ export interface AuditFinding {
   status: string;
   suggested_fix: string | null;
   verified_at: string | null;
+  ignore_reason?: string | null;
+  verification_result?: "verified_fixed" | "still_present" | "regressed" | null;
+  verification_detail?: string | null;
 }
 
 export interface AuditRerunResponse {
@@ -509,7 +562,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (response.status === 401 && typeof window !== "undefined") {
     clearToken();
-    window.location.href = "/login";
+    const cur = window.location.pathname + window.location.search;
+    if (!window.location.pathname.startsWith("/login")) {
+      const next = cur && cur.startsWith("/") && !cur.startsWith("//") ? `?next=${encodeURIComponent(cur)}` : "";
+      window.location.href = `/login${next}`;
+    }
     throw new ApiError(401, "Unauthorized");
   }
 
@@ -567,10 +624,14 @@ export const audits = {
     api.get<AuditDetail>(`/clients/${clientId}/audits/${auditId}`),
   start: (clientId: string, url?: string) =>
     api.post<AuditDetail>(`/clients/${clientId}/audits`, url ? { url } : {}),
+  previewStart: (clientId: string, url?: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/audits?dry_run=true`, url ? { url } : {}),
   rerun: (clientId: string, auditId: string) =>
     api.post<AuditRerunResponse>(`/clients/${clientId}/audits/${auditId}/rerun`),
-  updateFinding: (clientId: string, auditId: string, findingId: string, status: string) =>
-    api.patch<AuditFinding>(`/clients/${clientId}/audits/${auditId}/findings/${findingId}`, { status }),
+  previewRerun: (clientId: string, auditId: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/audits/${auditId}/rerun?dry_run=true`),
+  updateFinding: (clientId: string, auditId: string, findingId: string, status: string, reason?: string) =>
+    api.patch<AuditFinding>(`/clients/${clientId}/audits/${auditId}/findings/${findingId}`, { status, reason }),
   brief: (clientId: string, auditId: string) =>
     api.get<DevBriefResponse>(`/clients/${clientId}/audits/${auditId}/brief`),
 };
@@ -618,14 +679,33 @@ export const websites = {
     api.get<ClientSummary[]>(`/clients${includeDemo ? "?include_demo=true" : ""}`),
   setup: (id: string) => api.get<SetupResponse>(`/clients/${id}/setup`),
   dashboard: (id: string) => api.get<WebsiteDashboard>(`/clients/${id}/dashboard`),
-  autoCalibrate: (id: string, body?: { target_prompts?: number; run_audit?: boolean }) =>
+  activity: (id: string, limit = 40) =>
+    api.get<{ client_id: string; items: ClientActivityItem[] }>(`/clients/${id}/activity?limit=${limit}`),
+  previewAutoCalibrate: (
+    id: string,
+    body?: { target_prompts?: number; run_audit?: boolean; run_mock_baseline?: boolean },
+  ) => api.post<ActionPreviewPayload>(`/clients/${id}/onboarding/auto-calibrate?dry_run=true`, body ?? {}),
+  autoCalibrate: (
+    id: string,
+    body?: { target_prompts?: number; run_audit?: boolean; run_mock_baseline?: boolean },
+  ) =>
     api.post<{
       client_id: string;
       homepage_reachable: boolean;
+      homepage_url?: string | null;
+      homepage_title?: string | null;
       profile_seeded: boolean;
+      memory_chunks_created: number;
+      personas_created: number;
+      created_personas: string[];
       prompts_created: number;
+      created_prompts_sample: string[];
+      configured_engines: string[];
       audit_id: string | null;
       audit_score: number | null;
+      audit_findings_count?: number | null;
+      baseline_runs: number;
+      steps: { step: string; status: string; detail: string; href?: string | null }[];
     }>(`/clients/${id}/onboarding/auto-calibrate`, body ?? {}),
   brandProfile: {
     get: (id: string) => api.get<BrandProfile>(`/clients/${id}/brand-profile`),
@@ -664,8 +744,19 @@ export const promptsApi = {
   update: (clientId: string, promptId: string, body: Partial<Pick<Prompt, "text" | "is_active">>) =>
     api.patch<Prompt>(`/clients/${clientId}/prompts/${promptId}`, body),
   importCsv: (clientId: string, csvText: string, engines?: EngineType[]) =>
-    api.post<{ created: number; skipped_duplicates: number; skipped_cap: number }>(
+    api.post<{
+      created: number;
+      skipped_duplicates: number;
+      skipped_cap: number;
+      engines?: string[];
+      imported_sample?: string[];
+    }>(
       `/clients/${clientId}/prompts/import-csv`,
+      { csv_text: csvText, ...(engines ? { engines } : {}) },
+    ),
+  previewImportCsv: (clientId: string, csvText: string, engines?: EngineType[]) =>
+    api.post<ActionPreviewPayload>(
+      `/clients/${clientId}/prompts/import-csv?dry_run=true`,
       { csv_text: csvText, ...(engines ? { engines } : {}) },
     ),
   exportCsv: async (clientId: string): Promise<string> => {
@@ -681,8 +772,16 @@ export const promptsApi = {
 export const collectionApi = {
   health: (clientId: string, days = 7) =>
     api.get<CollectionHealth>(`/clients/${clientId}/collection/health?days=${days}`),
-  runNow: (clientId: string, promptId?: string) =>
-    api.post<RunNowResponse>(`/clients/${clientId}/collection/run`, promptId ? { prompt_id: promptId } : {}),
+  previewRunNow: (clientId: string, promptId?: string, mock = false) =>
+    api.post<ActionPreviewPayload>(
+      `/clients/${clientId}/collection/run?dry_run=true`,
+      promptId ? { prompt_id: promptId, mock } : { mock },
+    ),
+  runNow: (clientId: string, promptId?: string, mock = false) =>
+    api.post<RunNowResponse>(
+      `/clients/${clientId}/collection/run`,
+      promptId ? { prompt_id: promptId, mock } : { mock },
+    ),
   answers: (clientId: string, promptId: string, days = 14) =>
     api.get<PromptAnswer[]>(`/clients/${clientId}/prompts/${promptId}/answers?days=${days}`),
   series: (clientId: string, promptId: string, days = 14) =>
@@ -690,6 +789,8 @@ export const collectionApi = {
 };
 
 export const researchApi = {
+  previewGenerate: (clientId: string, limit = 20) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/research/generate?dry_run=true`, { limit }),
   generate: (clientId: string, limit = 20) =>
     api.post<GenerateResponse>(`/clients/${clientId}/research/generate`, { limit }),
   candidates: (clientId: string, status: string = "pending") =>
@@ -709,8 +810,109 @@ export const gapsApi = {
   list: (clientId: string) => api.get<Gap[]>(`/clients/${clientId}/gaps`),
   detail: (clientId: string, gapId: string) =>
     api.get<GapDetail>(`/clients/${clientId}/gaps/${gapId}`),
-  setStatus: (clientId: string, gapId: string, status: string) =>
-    api.patch<Gap>(`/clients/${clientId}/gaps/${gapId}`, { status }),
+  setStatus: (clientId: string, gapId: string, status: string, opts?: { reason?: string; manual_override?: boolean }) =>
+    api.patch<Gap>(`/clients/${clientId}/gaps/${gapId}`, { status, ...opts }),
+};
+
+export interface ProofRunSummary {
+  answer_id: string;
+  engine: string;
+  run_index: number;
+  collected_at: string | null;
+  brand_mentioned: boolean;
+  brand_cited: boolean;
+}
+
+export interface UnifiedIssue {
+  issue_key: string;
+  source_type: "audit_finding" | "gap" | "failed_run" | "stale_content" | "integration";
+  source_id: string;
+  audit_id: string | null;
+  prompt_id: string | null;
+  content_item_id: string | null;
+  impact_score: number;
+  severity: "critical" | "high" | "medium" | "low" | string;
+  category: string;
+  rule_or_type: string;
+  status: string;
+  what_wrong: string;
+  why_matters: string;
+  evidence: string[];
+  url: string | null;
+  owner: "platform" | "agency_ops" | "client_dev" | "client_external" | string;
+  owner_label: string;
+  remediation_mode: "do" | "draft" | "cannot_fix";
+  action_label: string | null;
+  cannot_fix_reason: string | null;
+  verify_supported: boolean;
+  verification_result: "verified_fixed" | "still_present" | "regressed" | null;
+  verification_detail: string | null;
+  verified_at: string | null;
+  ignore_reason: string | null;
+  manual_override: boolean;
+  manual_override_reason: string | null;
+  proof_runs: ProofRunSummary[];
+  target_href: string | null;
+}
+
+export interface UnifiedIssuesResponse {
+  client_id: string;
+  total: number;
+  unresolved: number;
+  issues: UnifiedIssue[];
+}
+
+export interface DevFixSnippetResponse {
+  issue_key: string;
+  rule: string;
+  target_url: string;
+  snippet_language: string;
+  snippet_code: string;
+  instructions: string;
+  filename: string;
+  dev_brief_md: string;
+}
+
+export interface VerifyIssueResponse {
+  issue_key: string;
+  before_status: string;
+  after_status: string;
+  verification_result: "verified_fixed" | "still_present" | "regressed";
+  verification_detail: string;
+  proof_runs: ProofRunSummary[];
+}
+
+export interface ApplyFixResponse {
+  issue_key: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  detail: string;
+  target_href: string | null;
+}
+
+export const fixApi = {
+  issues: (clientId: string) =>
+    api.get<UnifiedIssuesResponse>(`/clients/${clientId}/fix/issues`),
+  previewApply: (clientId: string, issueKey: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/fix/issues/${encodeURIComponent(issueKey)}/apply?dry_run=true`, {}),
+  apply: (clientId: string, issueKey: string) =>
+    api.post<ApplyFixResponse>(`/clients/${clientId}/fix/issues/${encodeURIComponent(issueKey)}/apply`, {}),
+  previewDraft: (clientId: string, issueKey: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/fix/issues/${encodeURIComponent(issueKey)}/draft?dry_run=true`, {}),
+  draft: (clientId: string, issueKey: string) =>
+    api.post<DevFixSnippetResponse>(`/clients/${clientId}/fix/issues/${encodeURIComponent(issueKey)}/draft`, {}),
+  previewVerify: (clientId: string, issueKey: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/fix/issues/${encodeURIComponent(issueKey)}/verify?dry_run=true`, {}),
+  verify: (clientId: string, issueKey: string) =>
+    api.post<VerifyIssueResponse>(`/clients/${clientId}/fix/issues/${encodeURIComponent(issueKey)}/verify`, {}),
+  mark: (
+    clientId: string,
+    issueKey: string,
+    body: { status: string; reason?: string; manual_override?: boolean },
+  ) => api.post<{ issue_key: string; before_status: string; after_status: string; reason?: string | null; manual_override?: boolean }>(
+    `/clients/${clientId}/fix/issues/${encodeURIComponent(issueKey)}/mark`,
+    body,
+  ),
 };
 
 export const trackingApi = {
@@ -762,7 +964,18 @@ export interface ContentVersion extends ContentVersionSummary {
   body_html: string | null;
   jsonld: Record<string, any>;
   meta: Record<string, any>;
-  claims: Array<{ text?: string; claim?: string; source?: string; status?: string }>;
+  claims: Array<{
+    text?: string;
+    claim?: string;
+    source?: string;
+    status?: string;
+    verified?: boolean;
+    waived?: boolean;
+    verified_by?: string;
+    verified_by_id?: string;
+    verified_at?: string;
+    verification_note?: string;
+  }>;
   approval_id?: string | null;
   approval_comment?: string | null;
 }
@@ -863,6 +1076,8 @@ export const contentApi = {
     api.post<{ id: string; status: string; created_at: string }>(`/clients/${clientId}/content/items`, body),
   updateItem: (clientId: string, itemId: string, body: { status?: string; slug?: string; type?: string; publish_target_id?: string }) =>
     api.patch<{ id: string; status: string }>(`/clients/${clientId}/content/items/${itemId}`, body),
+  previewUpdateItem: (clientId: string, itemId: string, body: { status?: string; slug?: string; type?: string; publish_target_id?: string }) =>
+    api.patch<ActionPreviewPayload>(`/clients/${clientId}/content/items/${itemId}?dry_run=true`, body),
   listBriefs: (clientId: string, status?: string) =>
     api.get<ContentBrief[]>(`/clients/${clientId}/content/briefs${status ? `?status=${status}` : ""}`),
   getBrief: (clientId: string, briefId: string) =>
@@ -871,9 +1086,16 @@ export const contentApi = {
     api.post<{ id: string; status: string; created_at: string }>(`/clients/${clientId}/content/briefs`, body),
   generateBrief: (clientId: string, gapId: string) =>
     api.post<{ brief_id: string; title: string; outline: any }>(`/clients/${clientId}/content/briefs/generate`, { gap_id: gapId }),
+  previewGenerateBrief: (clientId: string, gapId: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/content/briefs/generate?dry_run=true`, { gap_id: gapId }),
   generateDraft: (clientId: string, briefId: string, itemId?: string) =>
     api.post<{ content_item_id: string; version_id: string; version_no: number; title: string; body_md: string; claims: any[] }>(
       `/clients/${clientId}/content/drafts/generate`,
+      { brief_id: briefId, content_item_id: itemId }
+    ),
+  previewGenerateDraft: (clientId: string, briefId: string, itemId?: string) =>
+    api.post<ActionPreviewPayload>(
+      `/clients/${clientId}/content/drafts/generate?dry_run=true`,
       { brief_id: briefId, content_item_id: itemId }
     ),
   listVersions: (clientId: string, itemId: string) =>
@@ -885,12 +1107,43 @@ export const contentApi = {
       `/clients/${clientId}/content/items/${itemId}/versions`,
       body
     ),
+  previewCreateVersion: (clientId: string, itemId: string, body: { title: string; body_md: string; body_html?: string; claims?: any[]; meta?: any }) =>
+    api.post<ActionPreviewPayload>(
+      `/clients/${clientId}/content/items/${itemId}/versions?dry_run=true`,
+      body
+    ),
+  verifyClaim: (
+    clientId: string,
+    itemId: string,
+    versionId: string,
+    claimIndex: number,
+    body: { decision: "verify" | "waive"; note: string }
+  ) =>
+    api.post<{
+      status: string;
+      item_id: string;
+      version_id: string;
+      claim_index: number;
+      previous_status: string;
+      new_status: "verified" | "waived";
+      verified_by: string;
+      verified_at: string;
+      verification_note: string;
+      unverified_remaining: number;
+      claim: any;
+      claims: any[];
+    }>(
+      `/clients/${clientId}/content/items/${itemId}/versions/${versionId}/claims/${claimIndex}/verify`,
+      body
+    ),
   diffVersions: (clientId: string, itemId: string, v1: number, v2: number) =>
     api.get<VersionDiffResponse>(`/clients/${clientId}/content/items/${itemId}/diff?v1=${v1}&v2=${v2}`),
   listApprovals: (clientId: string, status?: string) =>
     api.get<ApprovalItem[]>(`/clients/${clientId}/content/approvals${status ? `?status=${status}` : ""}`),
   actionApproval: (clientId: string, approvalId: string, action: "approve" | "reject" | "request_changes", comment?: string) =>
     api.post<{ status: string; new_status: string }>(`/clients/${clientId}/content/approvals/${approvalId}/action`, { action, comment }),
+  previewActionApproval: (clientId: string, approvalId: string, action: "approve" | "reject" | "request_changes", comment?: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/content/approvals/${approvalId}/action?dry_run=true`, { action, comment }),
 };
 
 export interface PublishTarget {
@@ -953,6 +1206,11 @@ export const publishingApi = {
     api.delete<{ status: string }>(`/clients/${clientId}/publish-targets/${targetId}`),
   testTarget: (clientId: string, targetId: string) =>
     api.post<PublishTargetTestResponse>(`/clients/${clientId}/publish-targets/${targetId}/test`),
+  previewPublishItem: (clientId: string, itemId: string, body?: { target_id?: string; post_status?: string }) =>
+    api.post<ActionPreviewPayload>(
+      `/clients/${clientId}/content-items/${itemId}/publish?dry_run=true`,
+      body || {}
+    ),
   publishItem: (clientId: string, itemId: string, body?: { target_id?: string; post_status?: string }) =>
     api.post<{ status: string; publication_id: string; target_id: string; message: string }>(
       `/clients/${clientId}/content-items/${itemId}/publish`,
@@ -1025,6 +1283,8 @@ export interface RefreshProposal {
 }
 
 export const refreshApi = {
+  previewScan: (clientId: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/refresh/scan?dry_run=true`),
   scan: (clientId: string) =>
     api.post<{ scanned: number; decayed_found: number; proposals_created: number; decay_threshold: number }>(
       `/clients/${clientId}/refresh/scan`
@@ -1076,6 +1336,8 @@ export const thirdPartyApi = {
     api.patch<ThirdPartyTask>(`/clients/${clientId}/third-party/tasks/${taskId}`, body),
   deleteTask: (clientId: string, taskId: string) =>
     api.delete<{ status: string }>(`/clients/${clientId}/third-party/tasks/${taskId}`),
+  previewDraftResponse: (clientId: string, taskId: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/third-party/tasks/${taskId}/draft?dry_run=true`, {}),
   draftResponse: (clientId: string, taskId: string, context?: string) =>
     api.post<{ task_id: string; status: string; draft: string }>(
       `/clients/${clientId}/third-party/tasks/${taskId}/draft`,
@@ -1110,6 +1372,10 @@ export interface OutreachMessage {
 }
 
 export const outreachApi = {
+  previewDiscoverTargets: (clientId: string, days: number = 30, minCitations: number = 3) =>
+    api.post<ActionPreviewPayload>(
+      `/clients/${clientId}/outreach/discover?days=${days}&min_citations=${minCitations}&dry_run=true`
+    ),
   discoverTargets: (clientId: string, days: number = 30, minCitations: number = 3) =>
     api.post<{ targets_found: number; targets_created: number; top_domains: Array<Record<string, any>> }>(
       `/clients/${clientId}/outreach/discover?days=${days}&min_citations=${minCitations}`
@@ -1122,10 +1388,16 @@ export const outreachApi = {
   ) => api.post<OutreachTarget>(`/clients/${clientId}/outreach/targets`, body),
   getTarget: (clientId: string, targetId: string) =>
     api.get<OutreachTarget & { messages: OutreachMessage[] }>(`/clients/${clientId}/outreach/targets/${targetId}`),
+  previewDraftPitch: (clientId: string, targetId: string, pitchType?: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/outreach/targets/${targetId}/draft-pitch?dry_run=true`, {
+      pitch_type: pitchType ?? "resource_addition",
+    }),
   draftPitch: (clientId: string, targetId: string, pitchType?: string) =>
     api.post<OutreachMessage>(`/clients/${clientId}/outreach/targets/${targetId}/draft-pitch`, {
       pitch_type: pitchType ?? "resource_addition",
     }),
+  previewDispatchMessage: (clientId: string, messageId: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/outreach/messages/${messageId}/dispatch?dry_run=true`),
   dispatchMessage: (clientId: string, messageId: string) =>
     api.post<{ status: string; message_id: string; sent_at?: string; detail: string }>(
       `/clients/${clientId}/outreach/messages/${messageId}/dispatch`
@@ -1150,6 +1422,8 @@ export interface MemoRecord {
 export const memosApi = {
   listMemos: (clientId: string, status?: string) =>
     api.get<MemoRecord[]>(`/clients/${clientId}/memos${status ? `?status=${status}` : ""}`),
+  previewGenerateMemo: (clientId: string, periodDays: number = 30) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/memos/generate?dry_run=true`, { period_days: periodDays }),
   generateMemo: (clientId: string, periodDays: number = 30) =>
     api.post<{ id: string; memo_id: string; title: string; status: string }>(
       `/clients/${clientId}/memos/generate`,
@@ -1401,13 +1675,50 @@ export const adminApi = {
   },
   getSpend: () => api.get<AdminSpendResponse>("/admin/spend"),
   getEngineStatus: () => api.get<EngineStatusItem[]>("/admin/engine-status"),
+  previewReparse: (clientId?: string, engine?: string) =>
+    api.post<ActionPreviewPayload>("/admin/reparse?dry_run=true", { client_id: clientId, engine }),
   triggerReparse: (clientId?: string, engine?: string) =>
     api.post<{ status: string; count: number }>("/admin/reparse", { client_id: clientId, engine }),
+  listBillingLimits: () =>
+    api.get<
+      Array<{
+        client_id: string;
+        client_name: string;
+        primary_domain: string;
+        active_prompts: number;
+        configured: boolean;
+        billing_limits: {
+          max_prompts: number;
+          max_monthly_spend_usd: number;
+          max_runs_per_day: number;
+        };
+      }>
+    >("/admin/billing-limits"),
+  getBillingLimits: (clientId: string) =>
+    api.get<{
+      client_id: string;
+      client_name: string;
+      configured: boolean;
+      billing_limits: {
+        max_prompts: number;
+        max_monthly_spend_usd: number;
+        max_runs_per_day: number;
+      };
+    }>(`/admin/clients/${clientId}/billing-limits`),
+  previewUpdateBillingLimits: (
+    clientId: string,
+    limits: { max_prompts?: number; max_monthly_spend_usd?: number; max_runs_per_day?: number }
+  ) =>
+    api.patch<ActionPreviewPayload>(`/admin/clients/${clientId}/billing-limits?dry_run=true`, limits),
   updateBillingLimits: (
     clientId: string,
     limits: { max_prompts?: number; max_monthly_spend_usd?: number; max_runs_per_day?: number }
   ) =>
-    api.patch<{ client_id: string; billing_limits: any }>(`/admin/clients/${clientId}/billing-limits`, limits),
+    api.patch<{
+      client_id: string;
+      before_limits?: { max_prompts: number; max_monthly_spend_usd: number; max_runs_per_day: number };
+      billing_limits: { max_prompts: number; max_monthly_spend_usd: number; max_runs_per_day: number };
+    }>(`/admin/clients/${clientId}/billing-limits`, limits),
   listModelReleases: (engine?: string) =>
     api.get<ModelReleaseEventItem[]>(`/admin/model-releases${engine ? `?engine=${engine}` : ""}`),
   getModelDriftSummary: (clientId?: string) =>
@@ -1416,16 +1727,29 @@ export const adminApi = {
     api.post<{ newly_detected: ModelReleaseEventItem[]; total_events: number }>("/admin/model-releases/check", {
       custom_candidates: customCandidates,
     }),
+  previewRebaselinePrompts: (data?: { engine?: string; client_id?: string; prompt_ids?: string[] }) =>
+    api.post<ActionPreviewPayload>("/admin/model-releases/rebaseline?dry_run=true", data ?? {}),
   rebaselinePrompts: (data?: { engine?: string; client_id?: string; prompt_ids?: string[] }) =>
     api.post<{ status: string; updated_prompts: number }>("/admin/model-releases/rebaseline", data ?? {}),
+  previewRebaselineForRelease: (releaseId: string) =>
+    api.post<ActionPreviewPayload>(`/admin/model-releases/${releaseId}/rebaseline?dry_run=true`, {}),
   rebaselineForRelease: (releaseId: string) =>
     api.post<{ status: string; updated_prompts: number }>(`/admin/model-releases/${releaseId}/rebaseline`, {}),
   getDaemonStatus: () => api.get<DaemonStatus>("/admin/daemon/status"),
+  previewDaemon: (tasks?: string[]) =>
+    api.post<ActionPreviewPayload>("/admin/daemon/trigger?dry_run=true", { tasks }),
   triggerDaemon: (tasks?: string[]) =>
     api.post<{ cycle_status: string; executed_at: string; tasks: Record<string, any> }>("/admin/daemon/trigger", {
       tasks,
     }),
   getMaintenanceTables: () => api.get<Record<string, number>>("/admin/maintenance/tables"),
+  previewPrune: (params?: {
+    failed_answers_days?: number;
+    historical_answers_days?: number;
+    agent_runs_days?: number;
+    audit_logs_days?: number;
+    client_id?: string;
+  }) => api.post<ActionPreviewPayload>("/admin/maintenance/prune?dry_run=true", params ?? {}),
   pruneMaintenanceData: (params?: {
     failed_answers_days?: number;
     historical_answers_days?: number;
@@ -1567,8 +1891,22 @@ export const searchAnalyticsApi = {
     api.get<AIReferrerBreakdown[]>(`/clients/${clientId}/analytics/search/ai-referrals?days=${days}`),
   getQueries: (clientId: string, days: number = 30, limit: number = 25) =>
     api.get<TopSearchQuery[]>(`/clients/${clientId}/analytics/search/queries?days=${days}&limit=${limit}`),
+  previewSyncNow: (clientId: string, days: number = 14) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/analytics/search/sync-now?days=${days}&dry_run=true`, {}),
   syncNow: (clientId: string, days: number = 14) =>
-    api.post<{ status: string; client_id: string; synced_days: number }>(`/clients/${clientId}/analytics/search/sync-now?days=${days}`, {}),
+    api.post<{
+      status: string;
+      client_id: string;
+      synced_days: number;
+      date_from?: string;
+      date_to?: string;
+      gsc_rows_synced?: number;
+      ga4_rows_synced?: number;
+      total_rows_synced?: number;
+      is_synthetic?: boolean;
+      data_source?: string;
+      last_synced_at?: string;
+    }>(`/clients/${clientId}/analytics/search/sync-now?days=${days}`, {}),
 };
 
 export const integrationsApi = {
