@@ -11,7 +11,11 @@ Managed SEO + AEO/GEO platform: track how brands appear in AI answers and Google
 - **Milestone 2 (collection + research) — done:** prompt research agent, live engine adapters, nightly scheduler with idempotency + caps + retries, rules/LLM judge with golden set, collection health, Prompts / Prompt detail / Tracking / Gaps screens.
 - **Milestone 3 (technical audit + competitor intelligence) — done:** per-AI-crawler robots.txt rules, JSON-LD validity + entity drift, mobile PageSpeed (with key), rule re-runs that verify fixes, finding triage, PR-ready dev brief export, and per-competitor page/intelligence panels on Tracking.
 
-**What is not connected yet:** Google Search Console and GA4 (tables untouched, UI shows "Not connected. Planned."), publishing (WordPress/feeds), content generation, portal/admin sections — later milestones. Live collection needs provider API keys; without them runs fail with an explicit `set OPENAI_API_KEY …` error so nothing is ever silently faked. Mock engines exist but are an explicit opt-in (`ALLOW_MOCK_ENGINES=true`), and mock answers are marked (`raw_json.mock=true`, `-mock` model label). PageSpeed metrics need `PAGESPEED_API_KEY`; without it audits record an explicit `not_configured` state instead of guessing (the keyless PageSpeed endpoint shares an anonymous quota and returns 429 in practice).
+- **Milestone 4 (content & approvals) — done:** brief generation, 3-pass draft writer, per-claim verification/waiver with recorded `source_used` proof points, unverified-claim signoff block, Hosted Edge Feeds publishing + WordPress target verification, live canonical/JSON-LD verification, and post-publish gap monitoring.
+
+For a complete list of what requires external provider credits, what remains synthetic/demo (GSC/GA4 telemetry), and known scope boundaries, see [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
+
+**What is not connected yet:** Google Search Console and GA4 (synthetic fixtures badged *Synthetic/Demo Only*), interactive web-UI scraping (`mode='ui'`), and paid live LLM responses without funded provider keys (`ALLOW_MOCK_ENGINES=false` fails closed with provider errors instead of mocking). PageSpeed metrics need `PAGESPEED_API_KEY`; without it audits record an explicit `not_configured` state instead of guessing.
 
 ## Screenshots
 
@@ -88,9 +92,22 @@ See [.env.example](.env.example) for all required variables. Key ones:
 - `STRIPE_WEBHOOK_SECRET` — empty disables `/webhooks/stripe`
 - `OPENAI_API_KEY`, `GEMINI_API_KEY`, `PERPLEXITY_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY` — one live engine per key; missing keys fail runs explicitly unless `ALLOW_MOCK_ENGINES=true`
 - `ALLOW_MOCK_ENGINES` — explicit opt-in to mock collection for local demos (default `false`)
+- `ENGINE_PRICE_CHATGPT_USD`, `ENGINE_PRICE_GEMINI_USD`, `ENGINE_PRICE_GOOGLE_AIO_USD`, `ENGINE_PRICE_PERPLEXITY_USD`, `ENGINE_PRICE_GROK_USD`, `ENGINE_PRICE_CLAUDE_USD`, `LLM_AGENT_DRAFT_EST_USD`, `LLM_AGENT_BRIEF_EST_USD` — per-call estimate rates surfaced in `ActionPreview` (`Cost (estimate)`)
 - `COLLECTION_JITTER_SECONDS` (default 120) and `DEFAULT_DAILY_CALL_CAP` (default 2000) — scheduler knobs
 - `JUDGE_MODE` (`rules` default, or `llm`) and `JUDGE_MODEL` (default `gpt-5-mini`) — mention judge
 - `PAGESPEED_API_KEY` — optional; enables mobile Lighthouse metrics in site audits (all other audit rules work without it)
+
+### WordPress Publishing Sandbox (Optional Docker Profile)
+
+```bash
+# Boots MySQL 8.0 + WordPress 6.7 Apache at http://localhost:8081
+docker compose --profile wordpress up -d
+```
+
+1. Finish the WordPress installer at `http://localhost:8081`.
+2. In **Users → Profile → Application Passwords**, create an Application Password.
+3. In Footnote (**Website → Settings → Publishing Targets**), add a WordPress target with `endpoint = http://localhost:8081`, your WordPress username, and that Application Password.
+4. For local publishing without Docker, configure a **Static Edge Feeds** target (`custom_domain = http://127.0.0.1:8000`, `mount_path = /feeds`); FastAPI serves rendered HTML/canonical/JSON-LD files directly at `/feeds/{client_id}/{slug}.html`.
 
 ### Running Checks
 
@@ -100,12 +117,14 @@ PYTHONPATH=. python -m ruff check .                # lint
 PYTHONPATH=. python -m mypy services packages      # typecheck (strict, via pyproject)
 PYTHONPATH=. pytest services -q                    # tests (need DATABASE_URL_SYNC reachable)
 PYTHONPATH=. python packages/evals/judge_eval.py   # golden-set gate (>= 30 cases, >= 95% agreement)
+PYTHONPATH=. python scripts/e2e_smoke.py           # non-demo 3-loop live API smoke (fails loudly on mock leakage)
 
-# Frontend
-cd apps/web
+# Frontend (from apps/web)
 npm run lint
+npm test                                           # Vitest unit tests
 npx tsc --noEmit
 npm run build
+npm run test:e2e                                   # Playwright E2E suite (requires API :8000 + Web :3000)
 ```
 
 CI runs the same checks on push/PR (see [.github/workflows/ci.yml](.github/workflows/ci.yml)); the backend job provisions an ephemeral Postgres service container in GitHub Actions (this is CI infra, independent of local development).
