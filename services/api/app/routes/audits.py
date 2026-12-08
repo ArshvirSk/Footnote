@@ -20,8 +20,10 @@ from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from services.api.app.audit import AuditResult, run_site_audit, suggested_fix
+from services.api.app.audit_trail import record_audit_event
 from services.api.app.auth import (
     AuthUser,
     MemberRole,
@@ -33,6 +35,7 @@ from services.api.app.config import settings
 from services.api.app.db import get_db
 from services.api.app.dev_brief import BriefFinding, build_dev_brief
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_audit_start
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +53,7 @@ class StartAuditRequest(BaseModel):
 
 class FindingStatusRequest(BaseModel):
     status: str
+    reason: str | None = None
 
 
 class FindingResponse(BaseModel):
@@ -63,6 +67,9 @@ class FindingResponse(BaseModel):
     status: str
     suggested_fix: str | None = None
     verified_at: datetime | None = None
+    ignore_reason: str | None = None
+    verification_result: str | None = None
+    verification_detail: str | None = None
 
 
 class AuditResponse(BaseModel):
@@ -102,7 +109,8 @@ async def start_audit(
     body: StartAuditRequest,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> AuditDetailResponse:
+    dry_run: bool = False,
+) -> AuditDetailResponse | JSONResponse:
     """Crawl the client's website and persist a scored audit with findings.
 
     Synchronous by design for Phase 1: the crawl is bounded (homepage + ≤20
@@ -110,6 +118,10 @@ async def start_audit(
     """
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    if dry_run:
+        preview = await preview_audit_start(db, client_id, url=body.url)
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     target = body.url or await _default_target(db, client_id)
     audit_id = uuid4()
@@ -129,7 +141,8 @@ async def rerun_audit(
     audit_id: UUID,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> RerunResponse:
+    dry_run: bool = False,
+) -> RerunResponse | JSONResponse:
     """Re-run the same audit to verify fixes and report the diff (M3).
 
     Findings are keyed by ``(rule, url)``. Vanished findings become ``fixed``
@@ -151,6 +164,10 @@ async def rerun_audit(
     target = str((source.summary or {}).get("base_url") or "")
     if not target:
         target = await _default_target(db, client_id)
+
+    if dry_run:
+        preview = await preview_audit_start(db, client_id, url=target, rerun_audit_id=audit_id)
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     old_findings = (
         await db.execute(
@@ -253,15 +270,32 @@ async def triage_finding(
     if body.status not in TRIAGE_STATUSES:
         raise HTTPException(status_code=422, detail=f"status must be one of {sorted(TRIAGE_STATUSES)}")
 
+    clean_reason = (body.reason or "").strip() or None
     res = await db.execute(
         text(
-            "UPDATE audit_findings SET status = :status "
-            "WHERE id = :fid AND audit_id = :aid AND client_id = :cid RETURNING id"
+            "UPDATE audit_findings SET status = :status, "
+            "ignore_reason = CASE WHEN :status = 'ignored' THEN COALESCE(:reason, ignore_reason) ELSE NULL END "
+            "WHERE id = :fid AND audit_id = :aid AND client_id = :cid RETURNING id, rule"
         ),
-        {"status": body.status, "fid": str(finding_id), "aid": str(audit_id), "cid": str(client_id)},
+        {
+            "status": body.status,
+            "reason": clean_reason,
+            "fid": str(finding_id),
+            "aid": str(audit_id),
+            "cid": str(client_id),
+        },
     )
-    if res.first() is None:
+    updated_row = res.first()
+    if updated_row is None:
         raise HTTPException(status_code=404, detail="Finding not found")
+    await record_audit_event(
+        db,
+        actor=user.user_id,
+        action=f"audit_finding.{body.status}",
+        entity="audit_finding",
+        entity_id=finding_id,
+        meta={"client_id": str(client_id), "audit_id": str(audit_id), "rule": updated_row.rule, "reason": clean_reason},
+    )
     await db.commit()
     return await _finding_by_id(db, finding_id)
 
@@ -487,7 +521,8 @@ async def _audit_detail(db: AsyncSession, audit_id: UUID, client_id: UUID) -> Au
     findings_res = await db.execute(
         text(
             """
-            SELECT id, category, severity, rule, detail, url, fix_owner, status, suggested_fix, verified_at
+            SELECT id, category, severity, rule, detail, url, fix_owner, status, suggested_fix, verified_at,
+                   ignore_reason, verification_result, verification_detail
             FROM audit_findings WHERE audit_id = :aid
             ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
                      category, rule
@@ -532,6 +567,9 @@ async def _audit_detail(db: AsyncSession, audit_id: UUID, client_id: UUID) -> Au
                 id=f.id, category=f.category, severity=f.severity, rule=f.rule,
                 detail=f.detail, url=f.url, fix_owner=f.fix_owner, status=f.status,
                 suggested_fix=f.suggested_fix, verified_at=f.verified_at,
+                ignore_reason=f.ignore_reason,
+                verification_result=f.verification_result,
+                verification_detail=f.verification_detail,
             )
             for f in findings_res.all()
         ],
@@ -552,7 +590,8 @@ async def _audit_detail(db: AsyncSession, audit_id: UUID, client_id: UUID) -> Au
 async def _finding_by_id(db: AsyncSession, finding_id: UUID) -> FindingResponse:
     res = await db.execute(
         text(
-            "SELECT id, category, severity, rule, detail, url, fix_owner, status, suggested_fix, verified_at "
+            "SELECT id, category, severity, rule, detail, url, fix_owner, status, suggested_fix, verified_at, "
+            "ignore_reason, verification_result, verification_detail "
             "FROM audit_findings WHERE id = :fid"
         ),
         {"fid": str(finding_id)},
@@ -565,7 +604,8 @@ async def _finding_by_key(
 ) -> FindingResponse:
     res = await db.execute(
         text(
-            "SELECT id, category, severity, rule, detail, url, fix_owner, status, suggested_fix, verified_at "
+            "SELECT id, category, severity, rule, detail, url, fix_owner, status, suggested_fix, verified_at, "
+            "ignore_reason, verification_result, verification_detail "
             "FROM audit_findings WHERE audit_id = :aid AND rule = :rule "
             "AND coalesce(url, '') = coalesce(:url, '') LIMIT 1"
         ),
@@ -579,4 +619,7 @@ def _finding_row(row: Any) -> FindingResponse:
         id=row.id, category=row.category, severity=row.severity, rule=row.rule,
         detail=row.detail, url=row.url, fix_owner=row.fix_owner, status=row.status,
         suggested_fix=row.suggested_fix, verified_at=row.verified_at,
+        ignore_reason=getattr(row, "ignore_reason", None),
+        verification_result=getattr(row, "verification_result", None),
+        verification_detail=getattr(row, "verification_detail", None),
     )

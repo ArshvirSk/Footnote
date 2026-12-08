@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from services.api.app.auth import (
     AuthUser,
@@ -20,6 +20,7 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_generate_memo
 from services.workers.app.memo_generator import generate_client_memo
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -146,13 +147,17 @@ async def get_memo(
 async def trigger_memo_generation(
     client_id: UUID,
     body: MemoGenerateRequest | None = None,
+    dry_run: bool = False,
     user: AuthUser = Depends(require_roles(*OPS_ROLES)),
     db: AsyncSession = Depends(get_db),
-) -> dict[str, Any]:
+) -> Any:
     """Trigger generation of a new executive memo for a client."""
     await has_client_access(client_id, user, db)
 
     period_days = body.period_days if body else 30
+    if dry_run:
+        preview = await preview_generate_memo(db, client_id, period_days=period_days)
+        return JSONResponse(status_code=200, content=preview.model_dump())
     result = await generate_client_memo(client_id, period_days=period_days)
     return result
 

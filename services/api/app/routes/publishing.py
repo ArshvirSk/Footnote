@@ -9,6 +9,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from services.api.app.auth import AuthUser, MemberRole, has_client_access, require_roles
 from services.api.app.crypto import (
@@ -18,6 +19,7 @@ from services.api.app.crypto import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_publish_item
 from services.api.app.routes.collection import _drain_queue, _get_queue
 from services.workers.app.publisher import run_publisher
 from sqlalchemy import text
@@ -525,7 +527,8 @@ async def publish_content_item(
     background: BackgroundTasks,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST, MemberRole.EDITOR))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> PublishContentItemResponse:
+    dry_run: bool = False,
+) -> PublishContentItemResponse | JSONResponse:
     """Publish an approved content item to a configured target.
 
     HARD GATE RULE:
@@ -533,6 +536,19 @@ async def publish_content_item(
     explicit approval record (approvals.status = 'approved').
     """
     await _verify_client_access(user, client_id, db)
+
+    if dry_run:
+        try:
+            preview = await preview_publish_item(
+                db,
+                client_id,
+                item_id,
+                target_id=body.target_id,
+                post_status=body.post_status or "publish",
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     # 1. Fetch item and version
     item_res = await db.execute(

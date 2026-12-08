@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from services.api.app.auth import (
     AuthUser,
@@ -27,8 +28,9 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_research_generate
 from services.api.app.prompt_research import GenerationResult, generate_candidates
-from services.api.app.routes.prompts import _require_persona, require_prompt_cap
+from services.api.app.routes.prompts import _require_persona, default_prompt_engines, require_prompt_cap
 from services.api.app.schemas import EngineType
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -111,10 +113,14 @@ async def research_generate(
     body: GenerateRequest,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> GenerateResponse:
+    dry_run: bool = False,
+) -> GenerateResponse | JSONResponse:
     """Run the research agent and persist new pending candidates."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if dry_run:
+        preview = await preview_research_generate(db, client_id, limit=body.limit)
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     result: GenerationResult = await generate_candidates(db, str(client_id), limit=body.limit)
 
@@ -252,7 +258,7 @@ async def accept_candidate(
             "kind": candidate.kind,
             "stage": candidate.funnel_stage,
             "score": candidate.lead_intent_score,
-            "engines": [e.value for e in (body.engines or DEFAULT_ENGINES)],
+            "engines": [e.value for e in (body.engines or default_prompt_engines())],
             "source": f"research:{candidate.generator}",
             "persona": str(persona_id) if persona_id else None,
         },

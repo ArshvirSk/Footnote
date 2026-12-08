@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from services.api.app.auth import (
     AuthUser,
@@ -20,6 +21,7 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_third_party_draft
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -326,15 +328,22 @@ async def generate_task_draft(
     client_id: UUID,
     task_id: UUID,
     body: DraftRequest | None = None,
+    dry_run: bool = False,
     user: AuthUser = Depends(require_roles(*OPS_ROLES)),
     db: AsyncSession = Depends(get_db),
-) -> dict[str, Any]:
+) -> Any:
     """Generate an AI-assisted draft for a third-party task.
 
     Uses the brand profile proof points and task brief to generate a
     value-first, non-promotional response draft.
     """
     await has_client_access(client_id, user, db)
+    if dry_run:
+        try:
+            preview = await preview_third_party_draft(db, client_id, task_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     # Get task and brand context
     task_result = await db.execute(

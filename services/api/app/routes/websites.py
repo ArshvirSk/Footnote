@@ -14,13 +14,16 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from services.api.app.activity import fetch_client_activity
 from services.api.app.auth import AuthUser, MemberRole, get_current_user, has_client_access, require_roles
 from services.api.app.config import settings
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
 from services.api.app.onboarding import auto_calibrate_website
+from services.api.app.preview import preview_auto_calibrate
 from services.api.app.schemas import ChecklistItemResponse
 from services.api.app.website_status import (
     SETUP_TOTAL,
@@ -220,7 +223,7 @@ async def _needs_attention(db: AsyncSession, client_id: str, facts: Any, missing
                 kind="collection_failures",
                 title=f"{runs.failed} failed or skipped collection run(s) in the last 7 days",
                 detail="Failed runs are excluded from all rates until re-collected.",
-                href="/ops/prompts",
+                href="/ops/visibility#runs",
             )
         )
 
@@ -250,7 +253,7 @@ async def _needs_attention(db: AsyncSession, client_id: str, facts: Any, missing
                 kind="audit_findings",
                 title=f"{len(findings)} critical/high audit finding(s) in the latest audit",
                 detail=f"Top: {worst.rule.replace('_', ' ')} — {worst.detail}",
-                href="/ops/site-audit",
+                href="/ops/fix#issues",
             )
         )
 
@@ -268,7 +271,7 @@ async def _needs_attention(db: AsyncSession, client_id: str, facts: Any, missing
                 kind="slipped",
                 title=f"{slipped.n} prompt(s) slipped out of AI answers",
                 detail="The brand was visible in the prior 7 days and is absent now.",
-                href="/ops/gaps",
+                href="/ops/visibility#gaps",
             )
         )
 
@@ -292,7 +295,7 @@ async def _needs_attention(db: AsyncSession, client_id: str, facts: Any, missing
                 kind="new_gaps",
                 title=f"{new_gaps.n} new gap(s): competitors cited where this brand is absent",
                 detail="Detected by the nightly rollup from collected answers.",
-                href="/ops/gaps",
+                href="/ops/visibility#gaps",
             )
         )
 
@@ -304,7 +307,7 @@ async def _needs_attention(db: AsyncSession, client_id: str, facts: Any, missing
                 kind="approvals",
                 title=f"{facts.pending_approvals} pending approval(s)",
                 detail="Briefs and drafts waiting on a human decision.",
-                href="/ops/pipeline",
+                href="/ops/content#pipeline",
             )
         )
 
@@ -322,7 +325,7 @@ async def _needs_attention(db: AsyncSession, client_id: str, facts: Any, missing
                 kind="refresh",
                 title=f"{refresh.n} content item(s) flagged for refresh",
                 detail="Citation or freshness signals changed after publishing.",
-                href="/ops/pipeline",
+                href="/ops/content#pipeline",
             )
         )
 
@@ -349,7 +352,7 @@ async def _needs_attention(db: AsyncSession, client_id: str, facts: Any, missing
                 kind="stale_prompts",
                 title=f"{stale.n} active prompt(s) have no runs in the last 7 days",
                 detail="No collection coverage — check the scheduler or run them manually.",
-                href="/ops/prompts",
+                href="/ops/visibility#runs",
             )
         )
 
@@ -606,17 +609,49 @@ async def get_dashboard(
 
 
 class AutoCalibrateRequest(BaseModel):
-    target_prompts: int = 12
+    target_prompts: int = 25
     run_audit: bool = True
+    run_mock_baseline: bool = False
+
+
+class AutoCalibrateStep(BaseModel):
+    step: str
+    status: str
+    detail: str
+    href: str | None = None
 
 
 class AutoCalibrateResponse(BaseModel):
     client_id: UUID
     homepage_reachable: bool
+    homepage_url: str | None = None
+    homepage_title: str | None = None
     profile_seeded: bool
+    memory_chunks_created: int = 0
+    personas_created: int = 0
+    created_personas: list[str] = []
     prompts_created: int
+    created_prompts_sample: list[str] = []
+    configured_engines: list[str] = []
     audit_id: str | None = None
     audit_score: float | None = None
+    audit_findings_count: int | None = None
+    baseline_runs: int = 0
+    steps: list[AutoCalibrateStep] = []
+
+
+@router.get("/activity")
+async def list_client_activity(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 40,
+) -> dict[str, Any]:
+    """Chronological activity drawer feed for a website (audit_log, agent_runs, batches, audits, publications, memos)."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    items = await fetch_client_activity(db, client_id, org_id=user.org_id, limit=limit)
+    return {"client_id": str(client_id), "items": items}
 
 
 @router.post("/onboarding/auto-calibrate", response_model=AutoCalibrateResponse)
@@ -625,15 +660,26 @@ async def auto_calibrate(
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
     db: Annotated[AsyncSession, Depends(get_db)],
     body: AutoCalibrateRequest | None = None,
-) -> AutoCalibrateResponse:
-    """1-click auto-calibration: seed brand profile, starter prompts, and initial technical audit."""
+    dry_run: bool = False,
+) -> AutoCalibrateResponse | JSONResponse:
+    """1-click auto-calibration: seed brand profile, personas, 25+ prompts, audit, optional mock baseline."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     req = body or AutoCalibrateRequest()
+    if dry_run:
+        preview = await preview_auto_calibrate(
+            db,
+            client_id,
+            target_prompts=max(1, min(req.target_prompts, 40)),
+            run_audit=req.run_audit,
+            run_mock_baseline=req.run_mock_baseline,
+        )
+        return JSONResponse(status_code=200, content=preview.model_dump())
     res = await auto_calibrate_website(
         db,
         client_id,
-        target_prompts=max(1, min(req.target_prompts, 30)),
+        target_prompts=max(1, min(req.target_prompts, 40)),
         run_audit=req.run_audit,
+        run_mock_baseline=req.run_mock_baseline,
     )
     return AutoCalibrateResponse(**res)

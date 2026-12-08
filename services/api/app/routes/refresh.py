@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from services.api.app.auth import (
     AuthUser,
@@ -19,6 +20,7 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_refresh_scan
 from services.workers.app.refresh_scanner import (
     approve_refresh_and_republish,
     scan_client_content,
@@ -234,9 +236,13 @@ async def trigger_refresh_scan(
     background: BackgroundTasks,
     user: AuthUser = Depends(require_roles(*OPS_ROLES)),
     db: AsyncSession = Depends(get_db),
-) -> ScanResultResponse:
+    dry_run: bool = False,
+) -> ScanResultResponse | JSONResponse:
     """Manually trigger a refresh scan for a client's published content."""
     await has_client_access(client_id, user, db)
+    if dry_run:
+        preview = await preview_refresh_scan(db, client_id)
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     stats = await scan_client_content(client_id)
     return ScanResultResponse(**stats)

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from services.api.app.audit_trail import record_audit_event
 from services.api.app.auth import AuthUser, MemberRole, get_current_user, has_client_access, require_roles
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
@@ -28,6 +29,12 @@ class GapResponse(BaseModel):
     details: dict[str, Any]
     status: str
     detected_at: str | None
+    ignore_reason: str | None = None
+    manual_override: bool = False
+    manual_override_reason: str | None = None
+    verification_result: str | None = None
+    verification_detail: str | None = None
+    verification_checked_at: str | None = None
 
 
 class DailyMetricResponse(BaseModel):
@@ -59,7 +66,10 @@ async def list_gaps(
             """
             SELECT g.id, g.client_id, g.prompt_id, p.text AS prompt_text,
                    g.gap_type, g.details, g.status,
-                   to_char(g.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS detected_at
+                   to_char(g.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS detected_at,
+                   g.ignore_reason, g.manual_override, g.manual_override_reason,
+                   g.verification_result, g.verification_detail,
+                   to_char(g.verification_checked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS verification_checked_at
             FROM gaps g
             LEFT JOIN prompts p ON p.id = g.prompt_id
             WHERE g.client_id = :cid
@@ -79,6 +89,12 @@ async def list_gaps(
             details=r.details or {},
             status=r.status,
             detected_at=r.detected_at,
+            ignore_reason=r.ignore_reason,
+            manual_override=bool(r.manual_override),
+            manual_override_reason=r.manual_override_reason,
+            verification_result=r.verification_result,
+            verification_detail=r.verification_detail,
+            verification_checked_at=r.verification_checked_at,
         )
         for r in result.all()
     ]
@@ -134,6 +150,8 @@ _GAP_STATUSES = ("open", "in_progress", "won", "dismissed")
 
 class GapStatusRequest(BaseModel):
     status: str = Field(pattern="^(open|in_progress|won|dismissed)$")
+    reason: str | None = None
+    manual_override: bool = False
 
 
 class EvidenceAnswer(BaseModel):
@@ -185,23 +203,50 @@ async def update_gap_status(
     if body.status not in _GAP_STATUSES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown gap status")
 
+    clean_reason = (body.reason or "").strip() or None
+    is_manual_won = body.status == "won" and (body.manual_override or clean_reason is not None)
     result = await db.execute(
         text(
             """
             UPDATE gaps SET
                 status = :st,
-                closed_at = CASE WHEN :st IN ('won', 'dismissed') THEN now() ELSE NULL END
+                closed_at = CASE WHEN :st IN ('won', 'dismissed') THEN now() ELSE NULL END,
+                ignore_reason = CASE WHEN :st = 'dismissed' THEN COALESCE(:reason, ignore_reason) ELSE NULL END,
+                manual_override = CASE WHEN :st = 'won' THEN :is_manual ELSE false END,
+                manual_override_reason = CASE WHEN :st = 'won' AND :is_manual THEN :reason ELSE NULL END
             WHERE id = :gid AND client_id = :cid
             RETURNING id, client_id, prompt_id, gap_type, details, status,
-                      to_char(detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS detected_at
+                      to_char(detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS detected_at,
+                      ignore_reason, manual_override, manual_override_reason,
+                      verification_result, verification_detail,
+                      to_char(verification_checked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS verification_checked_at
             """
         ),
-        {"st": body.status, "gid": str(gap_id), "cid": str(client_id)},
+        {
+            "st": body.status,
+            "gid": str(gap_id),
+            "cid": str(client_id),
+            "reason": clean_reason,
+            "is_manual": is_manual_won,
+        },
     )
     row = result.first()
-    await db.commit()
     if row is None:
+        await db.commit()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gap not found")
+    await record_audit_event(
+        db,
+        actor=user.user_id,
+        action=f"gap.{body.status}",
+        entity="gap",
+        entity_id=gap_id,
+        meta={
+            "client_id": str(client_id),
+            "reason": clean_reason,
+            "manual_override": is_manual_won,
+        },
+    )
+    await db.commit()
     prompt_text = (
         await db.execute(text("SELECT text FROM prompts WHERE id = :pid"), {"pid": str(row.prompt_id)})
     ).scalar() if row.prompt_id else None
@@ -214,6 +259,12 @@ async def update_gap_status(
         details=row.details or {},
         status=row.status,
         detected_at=row.detected_at,
+        ignore_reason=row.ignore_reason,
+        manual_override=bool(row.manual_override),
+        manual_override_reason=row.manual_override_reason,
+        verification_result=row.verification_result,
+        verification_detail=row.verification_detail,
+        verification_checked_at=row.verification_checked_at,
     )
 
 
@@ -235,7 +286,10 @@ async def get_gap_detail(
                 """
                 SELECT g.id, g.client_id, g.prompt_id, p.text AS prompt_text,
                        g.gap_type, g.details, g.status,
-                       to_char(g.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS detected_at
+                       to_char(g.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS detected_at,
+                       g.ignore_reason, g.manual_override, g.manual_override_reason,
+                       g.verification_result, g.verification_detail,
+                       to_char(g.verification_checked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS verification_checked_at
                 FROM gaps g
                 LEFT JOIN prompts p ON p.id = g.prompt_id
                 WHERE g.id = :gid AND g.client_id = :cid
@@ -297,6 +351,12 @@ async def get_gap_detail(
         details=gap.details or {},
         status=gap.status,
         detected_at=gap.detected_at,
+        ignore_reason=gap.ignore_reason,
+        manual_override=bool(gap.manual_override),
+        manual_override_reason=gap.manual_override_reason,
+        verification_result=gap.verification_result,
+        verification_detail=gap.verification_detail,
+        verification_checked_at=gap.verification_checked_at,
         evidence=evidence,
         why=_gap_explanation(gap.gap_type),
     )

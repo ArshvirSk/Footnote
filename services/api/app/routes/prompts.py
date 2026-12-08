@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 from services.api.app.auth import (
     AuthUser,
@@ -18,6 +18,7 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_prompts_import_csv
 from services.api.app.schemas import EngineType
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,12 +31,28 @@ router = APIRouter(prefix="/clients/{client_id}/prompts", tags=["prompts"])
 MAX_ACTIVE_PROMPTS = 125
 
 
+def default_prompt_engines() -> list[EngineType]:
+    """Return engines whose provider API key is configured, with a sensible fallback."""
+    from services.api.app.config import settings
+
+    mapping = [
+        (EngineType.CHATGPT, "openai_api_key"),
+        (EngineType.GEMINI, "gemini_api_key"),
+        (EngineType.GOOGLE_AIO, "google_aio_api_key"),
+        (EngineType.PERPLEXITY, "perplexity_api_key"),
+        (EngineType.GROK, "xai_api_key"),
+        (EngineType.CLAUDE, "anthropic_api_key"),
+    ]
+    configured = [eng for eng, attr in mapping if getattr(settings, attr, "")]
+    return configured or [EngineType.CHATGPT, EngineType.GEMINI]
+
+
 class PromptCreateRequest(BaseModel):
     text: str
     kind: str = "ai_prompt"
     funnel_stage: str | None = None
     lead_intent_score: int | None = None
-    engines: list[EngineType] = [EngineType.CHATGPT, EngineType.GEMINI, EngineType.PERPLEXITY, EngineType.GROK]
+    engines: list[EngineType] | None = None
     source: str | None = "manual"
     persona_id: UUID | None = None
 
@@ -234,6 +251,7 @@ async def create_prompt(
     # Active cap: billing override may lower it, the product cap is 125.
     await require_prompt_cap(db, client_id)
 
+    resolved_engines = body.engines or default_prompt_engines()
     result = await db.execute(
         text(
             "INSERT INTO prompts (client_id, text, kind, funnel_stage, lead_intent_score, engines, source, persona_id) "
@@ -243,7 +261,7 @@ async def create_prompt(
         {
             "cid": str(client_id), "txt": body.text, "kind": body.kind,
             "stage": body.funnel_stage, "score": body.lead_intent_score,
-            "engines": [e.value for e in body.engines], "source": body.source,
+            "engines": [e.value for e in resolved_engines], "source": body.source,
             "persona": str(body.persona_id) if body.persona_id else None,
         },
     )
@@ -260,13 +278,15 @@ async def create_prompt(
 
 class PromptCsvImportRequest(BaseModel):
     csv_text: str
-    engines: list[EngineType] = [EngineType.CHATGPT, EngineType.GEMINI, EngineType.PERPLEXITY, EngineType.GROK]
+    engines: list[EngineType] | None = None
 
 
 class PromptCsvImportResponse(BaseModel):
     created: int
     skipped_duplicates: int
     skipped_cap: int
+    engines: list[str] = []
+    imported_sample: list[str] = []
 
 
 _STAGE_ALIASES = {
@@ -285,10 +305,16 @@ async def import_prompts_csv(
     body: PromptCsvImportRequest,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> PromptCsvImportResponse:
+    dry_run: bool = False,
+) -> PromptCsvImportResponse | JSONResponse:
     """Bulk import prompts from CSV text (columns: text/prompt, kind, funnel_stage, lead_intent_score)."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    if dry_run:
+        eng_vals = [e.value for e in body.engines] if body.engines else None
+        preview = await preview_prompts_import_csv(db, client_id, csv_text=body.csv_text, engines=eng_vals)
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     count_res = await db.execute(
         text(
@@ -327,7 +353,8 @@ async def import_prompts_csv(
     created = 0
     skipped_dups = 0
     skipped_cap = 0
-    engine_vals = [e.value for e in body.engines]
+    imported_sample: list[str] = []
+    engine_vals = [e.value for e in (body.engines or default_prompt_engines())]
 
     for cols in rows_list:
         if not cols or not cols[0].strip():
@@ -368,9 +395,17 @@ async def import_prompts_csv(
         seen.add(norm)
         created += 1
         remaining -= 1
+        if len(imported_sample) < 5:
+            imported_sample.append(p_text)
 
     await db.commit()
-    return PromptCsvImportResponse(created=created, skipped_duplicates=skipped_dups, skipped_cap=skipped_cap)
+    return PromptCsvImportResponse(
+        created=created,
+        skipped_duplicates=skipped_dups,
+        skipped_cap=skipped_cap,
+        engines=engine_vals,
+        imported_sample=imported_sample,
+    )
 
 
 @router.get("/export-csv", response_class=PlainTextResponse)
