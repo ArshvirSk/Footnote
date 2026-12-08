@@ -1,10 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Check,
   Copy,
+  Eye,
+  EyeOff,
   Globe,
+  HelpCircle,
   Loader2,
   RefreshCw,
   Shield,
@@ -24,6 +28,8 @@ export default function ClientSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [keyRevealed, setKeyRevealed] = useState(false);
 
   useEffect(() => {
     const activeCid = getSelectedClientId() || undefined;
@@ -40,9 +46,49 @@ export default function ClientSettingsPage() {
       });
   }, []);
 
-  const copyKey = () => {
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const apiKey = settings
+    ? `fn_edge_${settings.client_id.replace(/-/g, "").slice(0, 24)}`
+    : "";
+  const maskedApiKey = apiKey
+    ? `${apiKey.slice(0, 8)}${"•".repeat(Math.max(8, apiKey.length - 8))}`
+    : "";
+
+  const copyKey = async () => {
+    if (!apiKey) return;
+    setCopyError(null);
+    let success = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(apiKey);
+        success = true;
+      }
+    } catch {
+      success = false;
+    }
+
+    if (!success && typeof document !== "undefined") {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = apiKey;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        success = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        success = false;
+      }
+    }
+
+    if (success) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } else {
+      setCopied(false);
+      setCopyError("Clipboard access was blocked by the browser. Reveal the key and copy it manually.");
+    }
   };
 
   if (loading) {
@@ -67,14 +113,23 @@ export default function ClientSettingsPage() {
   }
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500 max-w-4xl pb-12">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900 mb-1">
-          Brand Settings &amp; Configuration
-        </h1>
-        <p className="text-slate-500 text-sm">
-          Brand memory profiles, publishing channel connections, and edge feed tokens for {settings.name}.
-        </p>
+    <div className="space-y-8 animate-in fade-in duration-500 w-full pb-12">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900 mb-1">
+            Brand Settings &amp; Configuration
+          </h1>
+          <p className="text-slate-500 text-sm">
+            What this page is for: review brand memory guardrails, publishing channel status, and edge feed credentials for {settings.name}.
+          </p>
+        </div>
+        <Link
+          href="/portal"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
+          Back to overview
+        </Link>
       </div>
 
       {/* Brand Identity & Governance Overview */}
@@ -191,18 +246,49 @@ export default function ClientSettingsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Bearer API Key</label>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+              Bearer API Key <span className="font-normal normal-case text-slate-400">(masked by default)</span>
+            </label>
             <div className="flex items-center">
-              <div className="flex-1 flex bg-slate-50 border border-slate-200 rounded-l-lg p-3 text-xs text-slate-700 font-mono overflow-hidden whitespace-nowrap overflow-ellipsis">
-                fn_edge_{settings.client_id.replace(/-/g, "").slice(0, 24)}
+              <div
+                data-testid="bearer-api-key-value"
+                className="flex-1 flex bg-slate-50 border border-slate-200 rounded-l-lg p-3 text-xs text-slate-700 font-mono overflow-hidden whitespace-nowrap overflow-ellipsis"
+              >
+                {keyRevealed ? apiKey : maskedApiKey}
               </div>
               <button
-                onClick={copyKey}
-                className="flex items-center justify-center px-4 py-3 bg-white border border-y-slate-200 border-r-slate-200 rounded-r-lg text-slate-600 hover:bg-slate-50 transition"
+                type="button"
+                onClick={() => setKeyRevealed((prev) => !prev)}
+                aria-label={keyRevealed ? "Hide Bearer API key" : "Reveal Bearer API key"}
+                className="flex items-center justify-center gap-1.5 px-3 py-3 bg-white border-y border-r border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
               >
-                {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                {keyRevealed ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                <span>{keyRevealed ? "Hide" : "Reveal"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={copyKey}
+                aria-label="Copy Bearer API key"
+                className="flex items-center justify-center gap-1.5 px-4 py-3 bg-white border border-y-slate-200 border-r-slate-200 rounded-r-lg text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-500" />
+                    <span className="text-emerald-700">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>Copy key</span>
+                  </>
+                )}
               </button>
             </div>
+            {copyError && (
+              <p role="alert" className="mt-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                {copyError}
+              </p>
+            )}
           </div>
         </div>
       </div>

@@ -8,6 +8,8 @@ import {
   type PublishTargetCreate,
   type PublishTargetTestResponse,
 } from "../lib/api";
+import ActionButton from "./ActionButton";
+import ActionReceipt, { type ReceiptData } from "./ActionReceipt";
 
 interface Props {
   clientId: string;
@@ -21,6 +23,7 @@ export default function PublishTargetsPanel({ clientId }: Props) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   // Form state
   const [kind, setKind] = useState<"wordpress" | "feeds" | "webhook">("wordpress");
@@ -70,13 +73,20 @@ export default function PublishTargetsPanel({ clientId }: Props) {
     }
   };
 
-  const handleDelete = async (targetId: string) => {
-    if (!confirm("Are you sure you want to delete this publish target?")) return;
+  const handleDelete = async (target: PublishTarget) => {
     try {
-      await publishingApi.deleteTarget(clientId, targetId);
-      setTargets((prev) => prev.filter((t) => t.id !== targetId));
+      await publishingApi.deleteTarget(clientId, target.id);
+      setTargets((prev) => prev.filter((t) => t.id !== target.id));
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Publish Target Deleted — ${target.name || target.kind}`,
+        summary: `Removed ${target.kind} publishing target (${target.id.slice(0, 8)}).`,
+        tone: "info",
+        changes: [{ label: "Publish Target", before: target.name || target.kind, after: "deleted" }],
+      });
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to delete target");
+      setError(err instanceof Error ? err.message : "Failed to delete target");
     }
   };
 
@@ -111,12 +121,20 @@ export default function PublishTargetsPanel({ clientId }: Props) {
     };
 
     try {
-      await publishingApi.createTarget(clientId, payload);
+      const created = await publishingApi.createTarget(clientId, payload);
       setShowAddModal(false);
       setName("");
       setWpEndpoint("");
       setWpUsername("");
       setWpAppPassword("");
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Publish Target Added — ${created.name || created.kind}`,
+        summary: `Saved ${created.kind} target with AES-256-GCM encrypted credentials.`,
+        tone: "success",
+        changes: [{ label: created.name || created.kind, created: 1 }],
+      });
       await loadTargets();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create target");
@@ -142,6 +160,8 @@ export default function PublishTargetsPanel({ clientId }: Props) {
           <Plus className="w-3.5 h-3.5" /> Add Target
         </button>
       </div>
+
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-3">
@@ -255,14 +275,36 @@ export default function PublishTargetsPanel({ clientId }: Props) {
                     Test Connection
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(target.id)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition"
-                    title="Delete target"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <ActionButton
+                    label="Delete Target"
+                    kind="DO"
+                    variant="danger"
+                    size="xs"
+                    showKindBadge={false}
+                    icon={<Trash2 className="w-3.5 h-3.5" />}
+                    onPreview={() => ({
+                      dry_run: true,
+                      action_key: "publish_target.delete",
+                      title: `Delete publishing target "${target.name || target.kind}"`,
+                      kind: "DO",
+                      summary: `Permanently removes this ${target.kind} target and its encrypted credentials.`,
+                      what_will_happen: [
+                        `Delete publish_targets record (${target.id.slice(0, 8)}).`,
+                      ],
+                      what_will_not_change: [
+                        "Already-published CMS posts remain live on the target platform.",
+                      ],
+                      counts: { kind: target.kind },
+                      estimated_api_calls: 0,
+                      estimated_cost_usd: 0,
+                      estimated_seconds: 1,
+                      publishes_externally: false,
+                      reversible: false,
+                      reversibility_note: "Target credentials must be re-entered if needed again.",
+                      warnings: ["This deletes the saved target configuration permanently."],
+                    })}
+                    onRun={() => handleDelete(target)}
+                  />
                 </div>
               </div>
             );

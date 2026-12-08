@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Eye, Shield, Users, ChevronDown, CheckCircle2 } from "lucide-react";
-import { PortalMe, portalApi, getSelectedClientId, setSelectedClientId } from "@/lib/api";
+import { Eye, ChevronDown, CheckCircle2, LogOut } from "lucide-react";
+import { PortalMe, portalApi, getSelectedClientId, logout, setSelectedClientId } from "@/lib/api";
 import PortalNav from "./PortalNav";
+import ActivityDrawer from "@/components/ActivityDrawer";
 
 export default function PortalHeader() {
   const [me, setMe] = useState<PortalMe | null>(null);
-  const [loading, setLoading] = useState(true);
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
@@ -24,8 +24,7 @@ export default function PortalHeader() {
             .catch(() => {});
         }
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => {});
   }, []);
 
   const switchClient = (cid: string) => {
@@ -51,7 +50,7 @@ export default function PortalHeader() {
           </div>
           <div className="flex items-center gap-3">
             <Link
-              href="/ops/dashboard"
+              href="/ops"
               className="text-xs text-slate-950 underline hover:text-black font-bold"
             >
               Exit to Ops Console &rarr;
@@ -110,7 +109,8 @@ export default function PortalHeader() {
 
         <PortalNav pendingCount={pendingCount} />
 
-        <div className="ml-auto flex items-center space-x-4 text-sm">
+        <div className="ml-auto flex items-center space-x-3 sm:space-x-4 text-sm">
+          <ActivityDrawer clientId={me?.active_client_id ?? null} clientName={clientName} />
           <div className="flex flex-col items-end">
             <span className="text-xs font-medium text-slate-900">{me?.email || "Signed In"}</span>
             <span
@@ -126,6 +126,15 @@ export default function PortalHeader() {
           <div className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-xs uppercase shadow-xs">
             {clientName.charAt(0)}
           </div>
+          <button
+            type="button"
+            onClick={() => logout("/login")}
+            aria-label="Sign out"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Sign out</span>
+          </button>
         </div>
       </header>
     </>

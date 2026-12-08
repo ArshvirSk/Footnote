@@ -493,11 +493,29 @@ async def seed_or_sync_client_search_data(
         {"cid": str(client_id), "now_ts": now_ts},
     )
 
-    logger.info("search_analytics_synced", client_id=str(client_id), days=days)
+    gsc_queries_per_day = min(4, len(prompt_texts))
+    gsc_rows_synced = days * (1 + gsc_queries_per_day)
+    ga4_rows_synced = days * len(ai_sources)
+    total_rows_synced = gsc_rows_synced + ga4_rows_synced
+    date_from = (today - timedelta(days=days)).isoformat() if days > 0 else today.isoformat()
+    date_to = (today - timedelta(days=1)).isoformat() if days > 0 else today.isoformat()
+
+    logger.info(
+        "search_analytics_synced",
+        client_id=str(client_id),
+        days=days,
+        gsc_rows_synced=gsc_rows_synced,
+        ga4_rows_synced=ga4_rows_synced,
+    )
     return {
         "status": "completed",
         "client_id": str(client_id),
         "synced_days": days,
+        "date_from": date_from,
+        "date_to": date_to,
+        "gsc_rows_synced": gsc_rows_synced,
+        "ga4_rows_synced": ga4_rows_synced,
+        "total_rows_synced": total_rows_synced,
         "is_synthetic": True,
         "data_source": "demo_seed",
         "last_synced_at": now_ts.isoformat(),

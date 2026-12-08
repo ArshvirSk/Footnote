@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { FileText, Globe, Loader2, Trash2 } from "lucide-react";
 import { websites, type MemoryChunk } from "../lib/api";
+import ActionReceipt, { type ReceiptData } from "./ActionReceipt";
 
 interface BrandMemoryPanelProps {
   clientId: string;
@@ -24,14 +25,14 @@ export default function BrandMemoryPanel({
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function onIngest(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    setMessage(null);
+    setReceipt(null);
     try {
       const result = await websites.brandMemory.ingest(clientId, {
         kind,
@@ -39,7 +40,18 @@ export default function BrandMemoryPanel({
         text: kind === "text" ? text : undefined,
         title: title.trim() || undefined,
       });
-      setMessage(`Ingested “${result.title}” — ${result.chunks} chunk(s), ${result.tokens} tokens.`);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Ingested "${result.title}" into Brand Memory`,
+        summary: `Embedded ${result.chunks} chunk(s) (${result.tokens} tokens) for agent grounding.`,
+        tone: "success",
+        metrics: [
+          { label: "Source", value: kind === "url" ? "URL" : "Text" },
+          { label: "Chunks", value: String(result.chunks) },
+          { label: "Tokens", value: String(result.tokens) },
+        ],
+      });
       setUrl("");
       setText("");
       setTitle("");
@@ -51,10 +63,18 @@ export default function BrandMemoryPanel({
     }
   }
 
-  async function onDelete(chunkId: string) {
+  async function onDelete(chunk: MemoryChunk) {
     setError(null);
     try {
-      await websites.brandMemory.remove(clientId, chunkId);
+      await websites.brandMemory.remove(clientId, chunk.id);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: "Removed Brand Memory Chunk",
+        summary: `Deleted "${chunk.title ?? "Untitled"}" (${chunk.source}) from indexed brand memory.`,
+        tone: "info",
+        changes: [{ label: chunk.title ?? chunk.id.slice(0, 8), before: "indexed", after: "deleted" }],
+      });
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete chunk");
@@ -149,11 +169,7 @@ export default function BrandMemoryPanel({
           {busy ? "Embedding…" : "Ingest into brand memory"}
         </button>
 
-        {message && (
-          <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-3">
-            {message}
-          </div>
-        )}
+        <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
         {error && (
           <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>
         )}
@@ -184,7 +200,7 @@ export default function BrandMemoryPanel({
               </div>
               <button
                 type="button"
-                onClick={() => void onDelete(chunk.id)}
+                onClick={() => void onDelete(chunk)}
                 className="text-slate-300 hover:text-rose-500 shrink-0"
                 aria-label="Delete chunk"
               >

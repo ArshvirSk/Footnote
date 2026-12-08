@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Pencil, Plus, Trash2, X } from "lucide-react";
 import { api, websites, type Competitor } from "../lib/api";
+import ActionReceipt, { type ReceiptData } from "./ActionReceipt";
 
 interface CompetitorsPanelProps {
   clientId: string;
@@ -25,6 +26,7 @@ export default function CompetitorsPanel({ clientId, competitors, onChanged }: C
   const [editDraft, setEditDraft] = useState<Draft>(EMPTY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   const inputClass =
     "w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-slate-900";
@@ -34,16 +36,30 @@ export default function CompetitorsPanel({ clientId, competitors, onChanged }: C
     if (!draft.name.trim()) return;
     setBusy(true);
     setError(null);
+    const createdName = draft.name.trim();
+    const createdDomain = draft.domain.trim() || undefined;
+    const createdAliases = draft.aliases
+      .split(",")
+      .map((a) => a.trim())
+      .filter(Boolean);
     try {
       await websites.competitors.create(clientId, {
-        name: draft.name.trim(),
-        domain: draft.domain.trim() || undefined,
-        aliases: draft.aliases
-          .split(",")
-          .map((a) => a.trim())
-          .filter(Boolean),
+        name: createdName,
+        domain: createdDomain,
+        aliases: createdAliases,
       });
       setDraft(EMPTY);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Added Competitor: ${createdName}`,
+        summary: `Registered ${createdName}${createdDomain ? ` (${createdDomain})` : ""} with ${createdAliases.length} alias(es) for answer tracking.`,
+        tone: "success",
+        metrics: [
+          { label: "Domain", value: createdDomain || "None" },
+          { label: "Aliases", value: String(createdAliases.length) },
+        ],
+      });
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add competitor");
@@ -74,6 +90,16 @@ export default function CompetitorsPanel({ clientId, competitors, onChanged }: C
           .filter(Boolean),
       });
       setEditingId(null);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Updated Competitor: ${editDraft.name.trim()}`,
+        summary: "Saved updated competitor name, domain, and alias list.",
+        tone: "success",
+        metrics: [
+          { label: "Domain", value: editDraft.domain.trim() || "None" },
+        ],
+      });
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update competitor");
@@ -82,10 +108,18 @@ export default function CompetitorsPanel({ clientId, competitors, onChanged }: C
     }
   }
 
-  async function onDelete(competitorId: string) {
+  async function onDelete(comp: Competitor) {
     setError(null);
     try {
-      await websites.competitors.remove(clientId, competitorId);
+      await websites.competitors.remove(clientId, comp.id);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Removed Competitor: ${comp.name}`,
+        summary: `Deleted ${comp.name} from tracked competitors.`,
+        tone: "info",
+        changes: [{ label: comp.name, before: "tracked", after: "removed" }],
+      });
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete competitor");
@@ -94,6 +128,7 @@ export default function CompetitorsPanel({ clientId, competitors, onChanged }: C
 
   return (
     <div className="space-y-4">
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
       {error && (
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>
       )}
@@ -165,7 +200,7 @@ export default function CompetitorsPanel({ clientId, competitors, onChanged }: C
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onDelete(c.id)}
+                    onClick={() => void onDelete(c)}
                     className="text-slate-300 hover:text-rose-500"
                     aria-label={`Delete ${c.name}`}
                   >

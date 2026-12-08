@@ -160,6 +160,23 @@ def test_content_pipeline_lifecycle(client: TestClient, m4_site: str) -> None:
     version_approval = next(a for a in approvals if a["subject_id"] == version_id)
     assert version_approval["status"] == "pending"
 
+    # Claim verification gate: approval must fail until all claims are verified or waived
+    blocked_res = client.post(
+        f"/api/v1/clients/{cid}/content/approvals/{version_approval['id']}/action",
+        headers=headers,
+        json={"action": "approve", "comment": "Attempting early approval."},
+    )
+    assert blocked_res.status_code == 409, blocked_res.text
+
+    for idx in range(len(draft_data["claims"])):
+        verify_res = client.post(
+            f"/api/v1/clients/{cid}/content/items/{content_item_id}/versions/{version_id}/claims/{idx}/verify",
+            headers=headers,
+            json={"decision": "verify", "note": "Verified against client documentation."},
+        )
+        assert verify_res.status_code == 200, verify_res.text
+        assert verify_res.json()["new_status"] == "verified"
+
     # Action approval: approve
     action_res = client.post(
         f"/api/v1/clients/{cid}/content/approvals/{version_approval['id']}/action",

@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import difflib
 import json
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from services.agents.app.brief_generator import generate_brief_from_gap
 from services.agents.app.draft_generator import generate_draft_from_brief
+from services.api.app.audit_trail import record_audit_event
 from services.api.app.auth import (
     AuthUser,
     MemberRole,
@@ -29,6 +32,7 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import ActionPreviewPayload, preview_generate_brief, preview_generate_draft
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -108,6 +112,17 @@ class VersionCreateRequest(BaseModel):
 class ApprovalActionRequest(BaseModel):
     action: str  # "approve" | "reject" | "request_changes"
     comment: str | None = None
+
+
+class ClaimVerifyRequest(BaseModel):
+    decision: str = "verify"  # "verify" | "waive"
+    note: str = Field(..., min_length=5, max_length=1000)
+
+
+def _claim_is_cleared(claim: Any) -> bool:
+    if not isinstance(claim, dict):
+        return False
+    return str(claim.get("status", "")).lower() in ("verified", "waived")
 
 
 # ─── Content Briefs ──────────────────────────────────────────────────────────
@@ -243,10 +258,17 @@ async def generate_brief(
     body: BriefGenerateRequest,
     user: Annotated[AuthUser, Depends(require_roles(*OPS_CONTENT_ROLES))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = False,
+) -> Any:
     """Trigger the brief generator agent from a detected gap."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if dry_run:
+        try:
+            preview = await preview_generate_brief(db, client_id, body.gap_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     try:
         result = await generate_brief_from_gap(str(client_id), str(body.gap_id))
@@ -403,10 +425,17 @@ async def generate_draft(
     body: DraftGenerateRequest,
     user: Annotated[AuthUser, Depends(require_roles(*OPS_CONTENT_ROLES))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = False,
+) -> Any:
     """Run the 3-pass draft generator agent (strategist -> writer -> editor)."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if dry_run:
+        try:
+            preview = await preview_generate_draft(db, client_id, body.brief_id, item_id=body.content_item_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     try:
         result = await generate_draft_from_brief(
@@ -730,19 +759,81 @@ async def update_content_item(
     body: ContentItemUpdateRequest,
     user: Annotated[AuthUser, Depends(require_roles(*OPS_CONTENT_ROLES))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = Query(default=False),
+) -> Any:
     """Update content item fields with hard approval gate enforcement."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     # Fetch current item state to verify gates
     cur = await db.execute(
-        text("SELECT id, status, current_version_id FROM content_items WHERE id = :iid AND client_id = :cid"),
-        {"iid": str(item_id), "cid": str(client_id)},
+        text(
+            """
+            SELECT ci.id, ci.slug, ci.status, ci.current_version_id, pt.kind AS target_kind, pt.name AS target_name
+            FROM content_items ci
+            LEFT JOIN publish_targets pt ON pt.id = COALESCE(CAST(:target_id AS uuid), ci.publish_target_id)
+            WHERE ci.id = :iid AND ci.client_id = :cid
+            """
+        ),
+        {
+            "iid": str(item_id),
+            "cid": str(client_id),
+            "target_id": str(body.publish_target_id) if body.publish_target_id else None,
+        },
     )
     current_item = cur.first()
     if not current_item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Content item not found")
+
+    if dry_run:
+        target_status = body.status or current_item.status
+        publishes_ext = target_status == "published" and bool(current_item.target_kind) and current_item.target_kind != "bundle"
+        warnings: list[str] = []
+        if body.status in ("approved", "scheduled", "published"):
+            if not current_item.current_version_id:
+                warnings.append("Blocked: item has no generated draft version yet.")
+            else:
+                appr_check = await db.execute(
+                    text(
+                        """
+                        SELECT status FROM approvals
+                        WHERE client_id = :cid AND subject_type = 'version' AND subject_id = :vid
+                        ORDER BY requested_at DESC LIMIT 1
+                        """
+                    ),
+                    {"cid": str(client_id), "vid": str(current_item.current_version_id)},
+                )
+                appr_row = appr_check.first()
+                if not appr_row or appr_row.status != "approved":
+                    warnings.append(
+                        f"Blocked: approval gate status is '{appr_row.status if appr_row else 'none'}' (must be approved first)."
+                    )
+        return ActionPreviewPayload(
+            action_key=f"content.{target_status or 'update'}",
+            title=f"Transition '{current_item.slug}' to {target_status}",
+            kind="DO",
+            summary=f"Updates content item status from '{current_item.status}' to '{target_status}'.",
+            what_will_happen=[
+                f"Set content_items.status = '{target_status}' for '{current_item.slug}'",
+                *(
+                    [f"Target channel: {current_item.target_name} ({current_item.target_kind})"]
+                    if current_item.target_name
+                    else ["No external CMS target attached; updates internal publish state only"]
+                ),
+            ],
+            what_will_not_change=[
+                "Will NOT rewrite existing draft versions or bypass human signoff",
+            ],
+            counts={"versions_affected": 0, "items_updated": 1},
+            estimated_api_calls=1 if publishes_ext else 0,
+            estimated_cost_usd=0.0,
+            estimated_seconds=2 if publishes_ext else 1,
+            publishes_externally=publishes_ext,
+            publish_target_detail=f"{current_item.target_name} ({current_item.target_kind})" if current_item.target_name else None,
+            reversible=True,
+            reversibility_note="Status can be transitioned back or superseded by a new revision.",
+            warnings=warnings,
+        )
 
     # ─── HARD APPROVAL GATE ENFORCEMENT ───────────────────────────────────────
     # Under PRD §1.4 & §2, content CANNOT transition to approved, scheduled, or
@@ -912,7 +1003,8 @@ async def create_version(
     body: VersionCreateRequest,
     user: Annotated[AuthUser, Depends(require_roles(*OPS_CONTENT_ROLES))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = Query(default=False),
+) -> Any:
     """Human editor revision: creates a new version and re-opens approval gate."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
@@ -932,6 +1024,33 @@ async def create_version(
 
     words = len(body.body_md.split())
     reading_time = round(words / 250, 1)
+
+    if dry_run:
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content=ActionPreviewPayload(
+                action_key="content.save_revision",
+                title=f"Save manual revision v{next_ver}",
+                kind="DO",
+                summary="Creates a new human-authored content version and opens a fresh approval gate.",
+                what_will_happen=[
+                    f"Create content_versions v{next_ver} ({words} words, {len(body.claims)} claim(s))",
+                    "Reset content item status to 'in_review' and point current_version_id to the new version",
+                    "Create a pending approval gate that must be signed off before publishing",
+                ],
+                what_will_not_change=[
+                    "Prior version(s) remain immutable in history for diffing",
+                    "Will NOT publish externally",
+                ],
+                counts={"next_version": next_ver, "word_count": words, "claims_count": len(body.claims)},
+                estimated_api_calls=0,
+                estimated_cost_usd=0.0,
+                estimated_seconds=1,
+                publishes_externally=False,
+                reversible=True,
+                reversibility_note="Previous versions remain intact and can be compared or restored via a new revision.",
+            ).model_dump(),
+        )
 
     ins_res = await db.execute(
         text(
@@ -1107,6 +1226,121 @@ async def list_approvals(
     return items
 
 
+@router.post("/items/{item_id}/versions/{version_id}/claims/{claim_index}/verify")
+async def verify_version_claim(
+    client_id: UUID,
+    item_id: UUID,
+    version_id: UUID,
+    claim_index: int,
+    body: ClaimVerifyRequest,
+    user: Annotated[AuthUser, Depends(require_roles(*OPS_CONTENT_ROLES))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    """Persist claim verification or waiver (with mandatory reason) on a content version."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    decision = body.decision.strip().lower()
+    if decision not in ("verify", "waive"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="decision must be 'verify' or 'waive'",
+        )
+
+    note = body.note.strip()
+    if len(note) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A verification or waiver note of at least 5 characters is required.",
+        )
+
+    res = await db.execute(
+        text(
+            """
+            SELECT id, claims, version_no, title
+            FROM content_versions
+            WHERE id = :vid AND content_item_id = :iid AND client_id = :cid
+            """
+        ),
+        {"vid": str(version_id), "iid": str(item_id), "cid": str(client_id)},
+    )
+    row = res.first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+
+    claims = list(row.claims or [])
+    if claim_index < 0 or claim_index >= len(claims):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Claim index {claim_index} out of range")
+
+    raw_claim = claims[claim_index]
+    claim_obj = dict(raw_claim) if isinstance(raw_claim, dict) else {"claim": str(raw_claim)}
+    previous_status = str(claim_obj.get("status") or "unverified")
+    new_status = "verified" if decision == "verify" else "waived"
+    now_iso = datetime.now(UTC).isoformat()
+    verifier = user.email or str(user.user_id)
+
+    claim_obj["status"] = new_status
+    claim_obj["verified"] = decision == "verify"
+    claim_obj["waived"] = decision == "waive"
+    claim_obj["verified_by"] = verifier
+    claim_obj["verified_by_id"] = str(user.user_id)
+    claim_obj["verified_at"] = now_iso
+    claim_obj["verification_note"] = note
+    claims[claim_index] = claim_obj
+
+    await db.execute(
+        text(
+            """
+            UPDATE content_versions
+            SET claims = CAST(:claims AS jsonb)
+            WHERE id = :vid AND client_id = :cid
+            """
+        ),
+        {"claims": json.dumps(claims), "vid": str(version_id), "cid": str(client_id)},
+    )
+    await record_audit_event(
+        db,
+        org_id=user.org_id,
+        actor=user.user_id,
+        action=f"claim.{decision}",
+        entity="content_version",
+        entity_id=version_id,
+        meta={
+            "client_id": str(client_id),
+            "item_id": str(item_id),
+            "version_no": row.version_no,
+            "claim_index": claim_index,
+            "previous_status": previous_status,
+            "new_status": new_status,
+            "note": note,
+        },
+    )
+    await db.commit()
+
+    unverified_remaining = sum(1 for c in claims if not _claim_is_cleared(c))
+    logger.info(
+        "content_claim_decision",
+        version_id=str(version_id),
+        claim_index=claim_index,
+        decision=decision,
+        unverified_remaining=unverified_remaining,
+    )
+    return {
+        "status": "updated",
+        "item_id": str(item_id),
+        "version_id": str(version_id),
+        "claim_index": claim_index,
+        "previous_status": previous_status,
+        "new_status": new_status,
+        "verified_by": verifier,
+        "verified_at": now_iso,
+        "verification_note": note,
+        "unverified_remaining": unverified_remaining,
+        "claim": claim_obj,
+        "claims": claims,
+    }
+
+
 @router.post("/approvals/{approval_id}/action")
 async def action_approval(
     client_id: UUID,
@@ -1114,7 +1348,8 @@ async def action_approval(
     body: ApprovalActionRequest,
     user: Annotated[AuthUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = Query(default=False),
+) -> Any:
     """Approve, reject, or request changes on an approval gate."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
@@ -1129,6 +1364,72 @@ async def action_approval(
     # client_viewer is read-only in the portal (PRD §1.4).
     if user.role == MemberRole.CLIENT_VIEWER:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Read-only role cannot decide approvals")
+
+    appr_res = await db.execute(
+        text(
+            """
+            SELECT a.id, a.subject_type, a.subject_id, a.status,
+                   cv.claims, cv.version_no, cv.title AS version_title
+            FROM approvals a
+            LEFT JOIN content_versions cv ON (a.subject_type = 'version' AND cv.id = a.subject_id)
+            WHERE a.id = :aid AND a.client_id = :cid
+            """
+        ),
+        {"aid": str(approval_id), "cid": str(client_id)},
+    )
+    appr = appr_res.first()
+    if not appr:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Approval not found")
+    if appr.status != "pending":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pending approval not found")
+
+    claims_list = list(appr.claims or []) if appr.subject_type == "version" else []
+    unverified_claims = [c for c in claims_list if not _claim_is_cleared(c)]
+
+    if dry_run:
+        warnings: list[str] = []
+        if body.action == "approve" and unverified_claims:
+            warnings.append(
+                f"Blocked: {len(unverified_claims)} of {len(claims_list)} claim(s) on this version "
+                "must be verified or waived with a reason before approval."
+            )
+        return ActionPreviewPayload(
+            action_key=f"approval.{body.action}",
+            title=f"{body.action.replace('_', ' ').title()} {appr.subject_type}",
+            kind="MARK" if body.action != "approve" else "DO",
+            summary=f"Updates approval gate to '{new_status}' for '{appr.version_title or appr.subject_id}'.",
+            what_will_happen=[
+                f"Record reviewer decision '{new_status}' with timestamp and comment",
+                *(
+                    ["Advance linked content item status to 'approved' (ready for publish)"]
+                    if body.action == "approve" and appr.subject_type == "version"
+                    else [f"Keep content item in review status ('{new_status}')"]
+                ),
+            ],
+            what_will_not_change=[
+                "Will NOT publish content externally automatically",
+            ],
+            counts={
+                "total_claims": len(claims_list),
+                "unverified_claims": len(unverified_claims),
+            },
+            estimated_api_calls=0,
+            estimated_cost_usd=0.0,
+            estimated_seconds=1,
+            publishes_externally=False,
+            reversible=True,
+            reversibility_note="A new revision or status change can reopen review later.",
+            warnings=warnings,
+        )
+
+    if body.action == "approve" and appr.subject_type == "version" and unverified_claims:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Claim verification gate: {len(unverified_claims)} claim(s) still require verification "
+                "or waiver with a reason before this version can be approved."
+            ),
+        )
 
     result = await db.execute(
         text(

@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, Eye, FileDown, FileText, Loader2, MessageSquare, Quote, Search, ShieldAlert, Sparkles } from "lucide-react";
 import { PortalDashboard, portalApi, reportsApi, searchAnalyticsApi, getSelectedClientId, type SearchSummary } from "@/lib/api";
+import ActionButton from "@/components/ActionButton";
+import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
 
 export default function PortalOverview() {
   const [dashboard, setDashboard] = useState<PortalDashboard | null>(null);
@@ -11,6 +13,7 @@ export default function PortalOverview() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
     const cid = getSelectedClientId() || undefined;
@@ -32,12 +35,37 @@ export default function PortalOverview() {
       setExporting(true);
       const existing = await reportsApi.list(dashboard.client_id);
       if (existing.length === 0) {
-        alert("No executive visibility dossier has been published yet. Please ask your strategist to generate one.");
+        setReceipt({
+          clientId: dashboard.client_id,
+          kind: "DO",
+          title: "No Executive Dossier Published Yet",
+          summary: "No executive visibility dossier has been published for your account yet.",
+          tone: "info",
+          nextStep: "Ask your strategist to generate and publish an executive dossier from the Ops Console.",
+        });
         return;
       }
       await reportsApi.exportHtml(existing[0].id);
-    } catch (err: any) {
-      alert(err?.message || "Failed to export executive report");
+      setReceipt({
+        clientId: dashboard.client_id,
+        kind: "DO",
+        title: "Executive Dossier Opened",
+        summary: `Exported "${existing[0].title}" as HTML in a new browser tab.`,
+        tone: "success",
+        metrics: [
+          { label: "Report ID", value: existing[0].id.slice(0, 8) },
+          { label: "Format", value: "HTML" },
+        ],
+      });
+    } catch (err: unknown) {
+      setReceipt({
+        clientId: dashboard.client_id,
+        kind: "DO",
+        title: "Executive Dossier Export Failed",
+        summary: err instanceof Error ? err.message : "Failed to export executive report",
+        tone: "error",
+        nextStep: "Verify your session and try exporting again.",
+      });
     } finally {
       setExporting(false);
     }
@@ -85,19 +113,19 @@ export default function PortalOverview() {
           </p>
         </div>
 
-        <button
-          onClick={handleExportReport}
-          disabled={exporting}
-          className="inline-flex items-center px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-2xs transition disabled:opacity-50 self-start sm:self-auto"
-        >
-          {exporting ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-          ) : (
-            <FileDown className="w-3.5 h-3.5 mr-1.5" />
-          )}
-          Export Executive Dossier
-        </button>
+        <ActionButton
+          label="Export Executive Dossier"
+          kind="DO"
+          variant="primary"
+          size="sm"
+          busy={exporting}
+          icon={<FileDown className="w-3.5 h-3.5" />}
+          whatThisDoes="Downloads the latest published executive visibility dossier as an HTML report in a new tab."
+          onRun={handleExportReport}
+        />
       </div>
+
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">

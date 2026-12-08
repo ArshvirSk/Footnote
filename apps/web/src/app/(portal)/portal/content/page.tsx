@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   CheckCircle2,
   Clock,
   ExternalLink,
   FileText,
   Globe,
+  HelpCircle,
   Loader2,
   Search,
   ShieldCheck,
@@ -47,12 +49,21 @@ export default function PortalPublishedContentPage() {
   );
 
   return (
-    <div className="space-y-6 max-w-6xl animate-in fade-in duration-300">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Shipped Content</h1>
-        <p className="text-slate-500 mt-1">
-          Articles and answers published to your website with embedded Schema.org JSON-LD to power AI engine visibility.
-        </p>
+    <div className="space-y-6 w-full animate-in fade-in duration-300">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Shipped Content</h1>
+          <p className="text-slate-500 mt-1">
+            What this page is for: view live articles, FAQs, and pages published to your site with Schema.org JSON-LD.
+          </p>
+        </div>
+        <Link
+          href="/portal"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
+          Back to overview
+        </Link>
       </div>
 
       {error && (
