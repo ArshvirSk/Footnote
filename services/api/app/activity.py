@@ -43,17 +43,29 @@ async def fetch_client_activity(
         )
     ).mappings().all()
     for r in audit_rows:
+        meta = r["meta"] if isinstance(r["meta"], dict) else {}
+        cost_val = meta.get("cost_usd")
+        summary_parts: list[str] = [f"{r['entity']}: {r['action']}"]
+        if meta.get("before") is not None or meta.get("after") is not None:
+            summary_parts.append(f"before={meta.get('before')} -> after={meta.get('after')}")
+        elif meta.get("before_limits") is not None and meta.get("after_limits") is not None:
+            summary_parts.append(f"caps: {meta.get('before_limits')} -> {meta.get('after_limits')}")
+        if meta.get("counts"):
+            summary_parts.append(f"counts={meta.get('counts')}")
         items.append(
             {
                 "id": f"audit_log:{r['id']}",
                 "at": r["at"].isoformat() if r["at"] else "",
                 "actor": r["actor_email"] or "Operator",
-                "kind": "DO",
+                "kind": "DRAFT" if "draft" in str(r["action"]) or "brief" in str(r["action"]) else ("MARK" if "mark" in str(r["action"]) or "waive" in str(r["action"]) else "DO"),
                 "title": str(r["action"]).replace(".", " · ").replace("_", " ").title(),
-                "summary": f"{r['entity']}: {r['action']} {str(r['meta'] or '')[:140]}",
+                "summary": " | ".join(summary_parts),
                 "status": "succeeded",
-                "cost_usd": None,
+                "cost_usd": float(cost_val) if cost_val is not None else None,
                 "tokens": None,
+                "before": meta.get("before") or meta.get("before_limits"),
+                "after": meta.get("after") or meta.get("after_limits"),
+                "counts": meta.get("counts"),
                 "href": "/ops/settings#audit-log",
                 "source": "audit_log",
             }

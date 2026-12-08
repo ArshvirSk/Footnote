@@ -117,6 +117,7 @@ class ApprovalActionRequest(BaseModel):
 class ClaimVerifyRequest(BaseModel):
     decision: str = "verify"  # "verify" | "waive"
     note: str = Field(..., min_length=5, max_length=1000)
+    source_used: str | None = None
 
 
 def _claim_is_cleared(claim: Any) -> bool:
@@ -1279,6 +1280,7 @@ async def verify_version_claim(
     now_iso = datetime.now(UTC).isoformat()
     verifier = user.email or str(user.user_id)
 
+    source_used = (body.source_used or claim_obj.get("source") or "Client proof points").strip()
     claim_obj["status"] = new_status
     claim_obj["verified"] = decision == "verify"
     claim_obj["waived"] = decision == "waive"
@@ -1286,6 +1288,7 @@ async def verify_version_claim(
     claim_obj["verified_by_id"] = str(user.user_id)
     claim_obj["verified_at"] = now_iso
     claim_obj["verification_note"] = note
+    claim_obj["source_used"] = source_used
     claims[claim_index] = claim_obj
 
     await db.execute(
@@ -1310,8 +1313,8 @@ async def verify_version_claim(
             "item_id": str(item_id),
             "version_no": row.version_no,
             "claim_index": claim_index,
-            "previous_status": previous_status,
-            "new_status": new_status,
+            "before": {"status": previous_status},
+            "after": {"status": new_status, "source_used": source_used},
             "note": note,
         },
     )
@@ -1335,6 +1338,7 @@ async def verify_version_claim(
         "verified_by": verifier,
         "verified_at": now_iso,
         "verification_note": note,
+        "source_used": source_used,
         "unverified_remaining": unverified_remaining,
         "claim": claim_obj,
         "claims": claims,
@@ -1484,6 +1488,20 @@ async def action_approval(
             {"bid": str(subject_id)},
         )
 
+    await record_audit_event(
+        db,
+        org_id=user.org_id,
+        actor=user.user_id,
+        action=f"approval.{body.action}",
+        entity=str(subject_type),
+        entity_id=subject_id,
+        meta={
+            "client_id": str(client_id),
+            "before": {"status": "pending"},
+            "after": {"status": new_status},
+            "comment": body.comment,
+        },
+    )
     await db.commit()
 
     logger.info("approval_actioned", approval_id=str(approval_id), action=body.action, new_status=new_status)

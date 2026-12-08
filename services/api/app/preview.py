@@ -27,6 +27,7 @@ class ActionPreviewPayload(BaseModel):
     counts: dict[str, int | float | str] = {}
     estimated_api_calls: int = 0
     estimated_cost_usd: float = 0.0
+    cost_is_estimate: bool = True
     estimated_seconds: int = 1
     publishes_externally: bool = False
     publish_target_detail: str | None = None
@@ -117,7 +118,7 @@ async def preview_auto_calibrate(
         what.append(f"Queue ~{baseline_runs} simulated (-mock) baseline answers ($0 LLM cost).")
 
     api_calls = 1 + (21 if (run_audit and audits_count == 0) else 0) + (1 if to_create_prompts > 0 and configured_live_engines() else 0)
-    est_cost = 0.02 if (to_create_prompts > 0 and settings.openai_api_key) else 0.0
+    est_cost = settings.llm_agent_brief_est_usd if (to_create_prompts > 0 and configured_live_engines()) else 0.0
 
     return ActionPreviewPayload(
         action_key="website.auto_calibrate",
@@ -203,16 +204,20 @@ async def preview_collection_run(
     engines_set: set[str] = set()
     to_schedule = 0
     already_scheduled = 0
+    engine_calls_raw: dict[str, int] = {}
     for pr in prompt_rows:
         p_engines = list(pr.engines or ["chatgpt", "gemini"])
         for eng in p_engines:
-            engines_set.add(str(eng))
-            if (str(pr.id), str(eng)) in existing_pairs:
+            e_str = str(eng)
+            engines_set.add(e_str)
+            if (str(pr.id), e_str) in existing_pairs:
                 # manual trigger adds 1 extra fresh run if today's k already exist
                 to_schedule += 1
                 already_scheduled += k_runs
+                engine_calls_raw[e_str] = engine_calls_raw.get(e_str, 0) + 1
             else:
                 to_schedule += k_runs
+                engine_calls_raw[e_str] = engine_calls_raw.get(e_str, 0) + k_runs
 
     remaining_cap = max(0, daily_cap - used_today)
     skipped_cap = max(0, to_schedule - remaining_cap)
@@ -220,7 +225,15 @@ async def preview_collection_run(
     live_configured = set(configured_live_engines())
     unconfigured = sorted(e for e in engines_set if e not in live_configured) if not mock else []
 
-    est_cost = 0.0 if mock else round(effective_runs * 0.008, 4)
+    if mock or effective_runs == 0 or to_schedule == 0:
+        est_cost = 0.0
+    else:
+        scale = effective_runs / to_schedule
+        prices = settings.engine_price_per_call_usd
+        est_cost = round(
+            sum(cnt * scale * prices.get(eng, settings.engine_price_chatgpt_usd) for eng, cnt in engine_calls_raw.items()),
+            4,
+        )
     warnings: list[str] = []
     if unconfigured and not mock:
         warnings.append(
@@ -928,7 +941,7 @@ async def preview_generate_brief(db: AsyncSession, client_id: UUID, gap_id: UUID
         ],
         counts={"gap_type": str(gap["gap_type"]), "briefs_created": 1},
         estimated_api_calls=1,
-        estimated_cost_usd=0.02 if (settings.openai_api_key or settings.gemini_api_key) else 0.0,
+        estimated_cost_usd=settings.llm_agent_brief_est_usd if (settings.openai_api_key or settings.gemini_api_key) else 0.0,
         estimated_seconds=4,
         publishes_externally=False,
         reversible=True,
@@ -966,7 +979,7 @@ async def preview_generate_draft(
         ],
         counts={"passes": 3, "content_item_mode": "new version" if item_id else "new item + v1"},
         estimated_api_calls=3,
-        estimated_cost_usd=0.06 if (settings.openai_api_key or settings.gemini_api_key) else 0.0,
+        estimated_cost_usd=settings.llm_agent_draft_est_usd if (settings.openai_api_key or settings.gemini_api_key) else 0.0,
         estimated_seconds=12,
         publishes_externally=False,
         reversible=True,
@@ -999,7 +1012,7 @@ async def preview_research_generate(db: AsyncSession, client_id: UUID, *, limit:
         ],
         counts={"max_candidates": limit, "current_pending": pending, "generator": "LLM" if has_llm else "templates"},
         estimated_api_calls=1 if has_llm else 0,
-        estimated_cost_usd=0.015 if has_llm else 0.0,
+        estimated_cost_usd=settings.llm_agent_third_party_est_usd if has_llm else 0.0,
         estimated_seconds=4 if has_llm else 1,
         publishes_externally=False,
         reversible=True,
@@ -1026,7 +1039,7 @@ async def preview_generate_memo(db: AsyncSession, client_id: UUID, *, period_day
         ],
         counts={"period_days": period_days, "existing_memos": memos_cnt},
         estimated_api_calls=1,
-        estimated_cost_usd=0.02 if (settings.openai_api_key or settings.gemini_api_key) else 0.0,
+        estimated_cost_usd=settings.llm_agent_memo_est_usd if (settings.openai_api_key or settings.gemini_api_key) else 0.0,
         estimated_seconds=4,
         publishes_externally=False,
         reversible=True,

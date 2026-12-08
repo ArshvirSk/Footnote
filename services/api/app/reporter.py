@@ -191,27 +191,48 @@ async def generate_executive_report(
         await db.execute(
             text("""
                 SELECT
-                    CAST(engine AS text) as engine_name,
-                    COUNT(*) as answers_count
-                FROM answers
-                WHERE client_id = CAST(:cid AS uuid)
-                GROUP BY engine
+                    CAST(a.engine AS text) as engine_name,
+                    COUNT(*) as total_runs,
+                    COUNT(*) FILTER (
+                        WHERE EXISTS (
+                            SELECT 1 FROM brand_mentions bm
+                            WHERE bm.answer_id = a.id AND bm.entity_kind = 'brand'
+                        )
+                    ) as mentions_count,
+                    COUNT(*) FILTER (
+                        WHERE EXISTS (
+                            SELECT 1 FROM answer_citations ac
+                            WHERE ac.answer_id = a.id AND ac.is_brand_owned
+                        )
+                    ) as citations_count
+                FROM answers a
+                WHERE a.client_id = CAST(:cid AS uuid)
+                  AND a.status = 'succeeded'
+                  AND COALESCE(a.model_label, '') NOT LIKE '%-mock'
+                  AND COALESCE((a.raw_json->>'mock')::boolean, false) = false
+                GROUP BY a.engine
             """),
             {"cid": str(client_id)},
         )
     ).mappings().all()
 
     engines_breakdown: dict[str, Any] = {}
+    total_succeeded_runs = 0
+    total_mentioned_runs = 0
     for es in engine_stats:
         eng = es["engine_name"]
-        cnt = int(es["answers_count"])
+        runs = int(es["total_runs"])
+        mentions = int(es["mentions_count"])
+        citations = int(es["citations_count"])
+        total_succeeded_runs += runs
+        total_mentioned_runs += mentions
         engines_breakdown[eng] = {
-            "visibility_pct": round(min(100.0, max(15.0, cnt * 2.5)), 1),
-            "mentions_count": cnt,
-            "citations_count": max(1, cnt // 2),
+            "visibility_pct": round((mentions / runs) * 100.0, 1) if runs > 0 else 0.0,
+            "mentions_count": mentions,
+            "citations_count": citations,
         }
 
-    # If no answers yet, populate default engines
+    # If no answers yet, populate default engines with honest zeros
     if not engines_breakdown:
         for eng in ["chatgpt", "gemini", "perplexity", "claude", "grok"]:
             engines_breakdown[eng] = {
@@ -223,7 +244,11 @@ async def generate_executive_report(
     now_iso = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
     avg_sov = float(metrics_row["avg_sov"] if metrics_row else 0.0)
     total_citations = int(metrics_row["total_citations"] if metrics_row else 0)
-    overall_visibility = min(100.0, (avg_sov * 1.2) if avg_sov > 0 else 24.5)
+    overall_visibility = (
+        round((total_mentioned_runs / total_succeeded_runs) * 100.0, 1)
+        if total_succeeded_runs > 0
+        else round(avg_sov, 1)
+    )
 
     metrics_summary: dict[str, Any] = {
         "client_name": client_name,

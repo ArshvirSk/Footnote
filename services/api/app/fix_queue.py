@@ -15,6 +15,8 @@ from services.api.app.audit import (
     audit_rule_on_target,
 )
 from services.api.app.audit_trail import record_audit_event
+from services.api.app.config import settings
+from services.api.app.gap_proof import evaluate_gap_proof
 from services.api.app.preview import ActionPreviewPayload
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -371,7 +373,7 @@ async def list_unified_issues(db: AsyncSession, client_id: UUID) -> dict[str, An
             )
         else:
             remediation_mode = "do"
-            action_label = "Fix now"
+            action_label = "Create brief for this gap"
             cannot_fix_reason = None
 
         evidence = [f"Prompt: {prompt_label}"]
@@ -757,6 +759,8 @@ async def preview_issue_action(
 
     # mode == "apply"
     if src_type == "failed_run":
+        failed_eng = parts[1] if len(parts) > 1 else "chatgpt"
+        eng_price = settings.engine_price_per_call_usd.get(failed_eng, settings.engine_price_chatgpt_usd)
         return ActionPreviewPayload(
             action_key="fix.apply_failed_run",
             title="Re-Run Failed Collection Prompt",
@@ -769,9 +773,9 @@ async def preview_issue_action(
             what_will_not_change=[
                 "Does NOT alter other prompts or overwrite historical failed run records.",
             ],
-            counts={"prompts": 1},
+            counts={"prompts": 1, "engine": failed_eng},
             estimated_api_calls=1,
-            estimated_cost_usd=0.02,
+            estimated_cost_usd=round(eng_price, 4),
             estimated_seconds=8,
             publishes_externally=False,
             reversible=False,
@@ -811,7 +815,7 @@ async def preview_issue_action(
             what_will_not_change=["Keeps all earlier content versions in version history."],
             counts={"proposals": 1},
             estimated_api_calls=1,
-            estimated_cost_usd=0.01,
+            estimated_cost_usd=settings.llm_agent_brief_est_usd if settings.openai_api_key else 0.0,
             estimated_seconds=5,
             publishes_externally=True,
             publish_target_detail="Target CMS connected to the content item (if configured).",
@@ -937,6 +941,12 @@ async def apply_platform_fix(
             {"cid": cid, "bid": str(brief_id), "slug": slug},
         )
         item_id: Any = item_res.scalar_one()
+
+        if g.prompt_id:
+            await db.execute(
+                text("INSERT INTO content_prompt_map (content_item_id, prompt_id) VALUES (:iid, :pid) ON CONFLICT DO NOTHING"),
+                {"iid": str(item_id), "pid": str(g.prompt_id)},
+            )
 
         await db.execute(
             text("UPDATE gaps SET status = 'in_progress' WHERE id = :gid AND client_id = :cid AND status = 'open'"),
@@ -1135,68 +1145,28 @@ async def verify_single_issue(
         if gap.prompt_id is None:
             raise HTTPException(status_code=400, detail="Gap has no linked prompt to verify against answers.")
 
-        det_clause = (
-            "AND COALESCE(a.collected_at, a.run_day::timestamptz) >= :det"
-            if gap.detected_at is not None
-            else ""
-        )
-        ans_params: dict[str, Any] = {"cid": cid, "pid": str(gap.prompt_id)}
-        if gap.detected_at is not None:
-            ans_params["det"] = gap.detected_at
-        ans_rows = (
-            await db.execute(
-                text(
-                    f"""
-                    SELECT a.id, a.engine, a.run_index,
-                           to_char(COALESCE(a.collected_at, a.run_day::timestamptz) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS collected_at,
-                           EXISTS (SELECT 1 FROM brand_mentions bm WHERE bm.answer_id = a.id AND bm.entity_kind = 'brand') AS brand_mentioned,
-                           EXISTS (SELECT 1 FROM answer_citations ac WHERE ac.answer_id = a.id AND ac.is_brand_owned) AS brand_cited
-                    FROM answers a
-                    WHERE a.client_id = :cid
-                      AND a.prompt_id = :pid
-                      AND a.status = 'succeeded'
-                      {det_clause}
-                    ORDER BY COALESCE(a.collected_at, a.run_day::timestamptz) DESC
-                    LIMIT 12
-                    """
-                ),
-                ans_params,
-            )
-        ).all()
-
-        proof_runs = [
-            {
-                "answer_id": str(r.id),
-                "engine": str(r.engine),
-                "run_index": int(r.run_index),
-                "collected_at": r.collected_at,
-                "brand_mentioned": bool(r.brand_mentioned),
-                "brand_cited": bool(r.brand_cited),
-            }
-            for r in ans_rows
-            if r.brand_mentioned or r.brand_cited
-        ]
         prev_status = str(gap.status)
-        if proof_runs:
-            v_result = "verified_fixed"
+        proof = await evaluate_gap_proof(
+            db,
+            cid,
+            gid,
+            prompt_id=gap.prompt_id,
+            previous_status=prev_status,
+        )
+        proof_runs = proof.proof_runs
+        v_result = proof.verification_result
+        check_detail = proof.detail
+        if proof.qualified:
             new_status = "won"
-            check_detail = (
-                f"Proven recovered in {len(proof_runs)} collected answer(s) "
-                f"(engines: {', '.join(sorted({p['engine'] for p in proof_runs}))})."
-            )
-        elif prev_status == "won":
-            v_result = "regressed"
+        elif prev_status == "won" and proof.verification_result == "regressed":
             new_status = "open"
-            check_detail = "Previously won gap shows 0 brand mentions or citations in recent answers — reopened."
         else:
-            v_result = "still_present"
             new_status = prev_status
-            check_detail = (
-                f"Checked {len(ans_rows)} recent answer(s) after detection: 0 brand mentions or owned citations found yet."
-            )
 
         existing_details = dict(gap.details or {})
         existing_details["proof_runs"] = proof_runs
+        existing_details["qualifying_engines"] = proof.qualifying_engines
+        existing_details["excluded_simulated_runs"] = proof.excluded_simulated_runs
 
         await db.execute(
             text(
@@ -1229,9 +1199,9 @@ async def verify_single_issue(
             entity_id=gid,
             meta={
                 "client_id": cid,
-                "before": prev_status,
-                "after": new_status,
-                "proof_run_count": len(proof_runs),
+                "before": {"status": prev_status},
+                "after": {"status": new_status},
+                "counts": {"proof_runs": len(proof_runs), "excluded_simulated_runs": proof.excluded_simulated_runs},
             },
         )
         await db.commit()

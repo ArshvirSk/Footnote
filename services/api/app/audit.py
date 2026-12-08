@@ -721,8 +721,14 @@ async def run_site_audit(
             base, robots_status, robots_text, sitemap_status, sitemap_text, llms_status, findings
         )
 
-        # PageSpeed Insights (mobile) — explicit not_configured without a key.
-        if pagespeed_key:
+        # PageSpeed Insights (mobile) — explicit not_configured without a key or for loopback targets.
+        hostname = (host.split(":")[0] or "").lower()
+        if hostname in ("localhost", "127.0.0.1", "[::1]", "::1"):
+            speed = {
+                "status": "not_configured",
+                "reason": "PageSpeed Insights skipped for loopback target",
+            }
+        elif pagespeed_key:
             payload, reason = await _fetch_pagespeed(client, base, pagespeed_key)
             if payload is not None:
                 speed = payload

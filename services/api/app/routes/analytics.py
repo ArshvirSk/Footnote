@@ -42,6 +42,7 @@ class KPIOverview(BaseModel):
     published_content: int = 0
     won_gaps: int = 0
     ai_mentions: int = 0
+    brand_citations: int = 0
     citation_share_pct: float = 0.0
     estimated_referral_value: float = 0.0
     days: int = 30
@@ -150,15 +151,14 @@ async def analytics_overview(
     all_total = row[1] or 0
     citation_share_pct = round((brand_total / all_total * 100) if all_total > 0 else 0, 2)
 
-    # Estimated referral value: brand citations * $2.50 heuristic (conservative CPC proxy)
-    estimated_referral_value = round(float(brand_total) * 2.50, 2)
-
+    # Measured counts only (no fabricated dollar multipliers on non-demo views)
     return KPIOverview(
         published_content=published_content,
         won_gaps=won_gaps,
         ai_mentions=ai_mentions,
+        brand_citations=int(brand_total),
         citation_share_pct=citation_share_pct,
-        estimated_referral_value=estimated_referral_value,
+        estimated_referral_value=0.0,
         days=days,
     )
 

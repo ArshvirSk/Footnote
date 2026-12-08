@@ -129,7 +129,7 @@ async def schedule_collection(
         k_runs = int(client_settings.get("run_count", _DEFAULT_K_RUNS)) or _DEFAULT_K_RUNS
         geo = str(client_settings.get("geo", "IN"))
         billing = client_settings.get("billing_limits") or {}
-        cap = int(billing.get("max_daily_calls", settings.default_daily_call_cap))
+        cap = int(billing.get("max_daily_calls", billing.get("max_runs_per_day", settings.default_daily_call_cap)))
 
         async with engine.begin() as conn:
             # Batch row for (client, day).
@@ -814,38 +814,87 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
         )
         stats["competitor_gaps"] = result.rowcount or 0
 
-        # 5. Prove-Then-Close: close verified_published gaps when today's collection proves brand visibility
-        result = await conn.execute(
-            text(
-                """
-                WITH proved_prompts AS (
-                    SELECT DISTINCT a.client_id, a.prompt_id
-                    FROM answers a
-                    WHERE a.status = 'succeeded'
-                      AND a.collected_at >= CAST(:day AS date)
-                      AND a.collected_at < CAST(:day AS date) + 1
+        # 5. Prove-Then-Close: promote gaps to 'won' ONLY under full PRD 1.7 rules
+        # (linked published content item + >= 50% mention/cite on engine across >= 2 distinct days
+        # post-publish + simulated/mock runs strictly excluded)
+        from services.api.app.gap_proof import evaluate_gap_proof
+
+        candidate_gaps = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT DISTINCT g.id, g.client_id, g.prompt_id, g.status, g.details
+                    FROM gaps g
+                    JOIN clients c ON c.id = g.client_id
+                    JOIN content_items ci ON ci.client_id = g.client_id
+                    WHERE g.status IN ('open', 'in_progress', 'verified_published')
+                      AND ci.status = 'published'
+                      AND ci.published_at IS NOT NULL
+                      AND c.is_demo = false
                       AND (
-                        EXISTS (SELECT 1 FROM brand_mentions bm
-                                WHERE bm.answer_id = a.id AND bm.entity_kind = 'brand')
-                        OR EXISTS (SELECT 1 FROM answer_citations ac
-                                   WHERE ac.answer_id = a.id AND ac.is_brand_owned)
+                          g.published_content_id = ci.id
+                          OR EXISTS (
+                              SELECT 1 FROM content_prompt_map cpm
+                              WHERE cpm.content_item_id = ci.id AND cpm.prompt_id = g.prompt_id
+                          )
+                          OR EXISTS (
+                              SELECT 1 FROM content_briefs cb
+                              WHERE cb.id = ci.brief_id AND g.id = ANY(cb.gap_ids)
+                          )
                       )
-                )
-                UPDATE gaps
-                SET status = 'won',
-                    closed_at = now(),
-                    details = jsonb_set(
-                        coalesce(details, '{}'::jsonb),
-                        '{closed_by_collection_day}',
-                        to_jsonb(CAST(:day AS text))
-                    )
-                WHERE status = 'verified_published'
-                  AND (client_id, prompt_id) IN (SELECT client_id, prompt_id FROM proved_prompts)
-                """
-            ),
-            {"day": day_date},
-        )
-        stats["closed_proved_gaps"] = result.rowcount or 0
+                      AND EXISTS (
+                          SELECT 1 FROM answers a
+                          WHERE a.client_id = g.client_id
+                            AND a.prompt_id = g.prompt_id
+                            AND a.status = 'succeeded'
+                            AND COALESCE(a.run_day, (a.collected_at AT TIME ZONE 'UTC')::date) = CAST(:day AS date)
+                            AND COALESCE(a.model_label, '') NOT LIKE '%-mock'
+                            AND COALESCE((a.raw_json->>'mock')::boolean, false) = false
+                            AND a.mode::text != 'mock'
+                      )
+                    """
+                ),
+                {"day": day_date},
+            )
+        ).all()
+
+        closed_proved = 0
+        for g_row in candidate_gaps:
+            proof = await evaluate_gap_proof(
+                conn,
+                g_row.client_id,
+                g_row.id,
+                prompt_id=g_row.prompt_id,
+                previous_status=str(g_row.status),
+            )
+            if not proof.qualified:
+                continue
+            new_details = dict(g_row.details or {})
+            new_details["closed_by_collection_day"] = day_date.isoformat()
+            new_details["proof_runs"] = proof.proof_runs
+            new_details["qualifying_engines"] = proof.qualifying_engines
+            await conn.execute(
+                text(
+                    """
+                    UPDATE gaps
+                    SET status = 'won',
+                        closed_at = now(),
+                        manual_override = false,
+                        verification_result = 'verified_fixed',
+                        verification_detail = :vd,
+                        verification_checked_at = now(),
+                        details = CAST(:details AS jsonb)
+                    WHERE id = :gid
+                    """
+                ),
+                {
+                    "gid": str(g_row.id),
+                    "vd": proof.detail,
+                    "details": json.dumps(new_details),
+                },
+            )
+            closed_proved += 1
+        stats["closed_proved_gaps"] = closed_proved
 
         # Flag stalled gaps (verified > 14 days ago without citations)
         await conn.execute(

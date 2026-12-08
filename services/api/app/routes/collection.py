@@ -19,6 +19,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from services.api.app.audit_trail import record_audit_event
 from services.api.app.auth import (
     AuthUser,
     MemberRole,
@@ -136,6 +137,26 @@ async def run_collection_now(
         use_mock=body.mock,
     )
     background.add_task(_drain_queue)
+
+    await record_audit_event(
+        db,
+        org_id=user.org_id,
+        actor=user.user_id,
+        action="collection.mock_run" if body.mock else "collection.live_run",
+        entity="collection_batch",
+        entity_id=client_id,
+        meta={
+            "client_id": str(client_id),
+            "counts": {
+                "scheduled": int(summary["scheduled"]),
+                "already_scheduled": int(summary["already_scheduled"]),
+                "skipped_cap": int(summary["skipped_cap"]),
+            },
+            "mock": bool(body.mock),
+            "prompt_id": str(body.prompt_id) if body.prompt_id else None,
+        },
+    )
+    await db.commit()
 
     return RunNowResponse(
         day=str(summary["day"]),

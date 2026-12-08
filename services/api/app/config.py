@@ -51,6 +51,30 @@ class Settings(BaseSettings):
     collection_jitter_seconds: int = 120
     default_daily_call_cap: int = 2000
 
+    # Per-engine estimated cost per collection run ($USD) and per agent workflow
+    # (used cleanly by dry_run=true ActionPreview calculators; configurable via env).
+    engine_price_chatgpt_usd: float = 0.008
+    engine_price_gemini_usd: float = 0.002
+    engine_price_google_aio_usd: float = 0.004
+    engine_price_perplexity_usd: float = 0.006
+    engine_price_grok_usd: float = 0.005
+    engine_price_claude_usd: float = 0.012
+    llm_agent_brief_est_usd: float = 0.02
+    llm_agent_draft_est_usd: float = 0.06
+    llm_agent_third_party_est_usd: float = 0.015
+    llm_agent_memo_est_usd: float = 0.02
+
+    @property
+    def engine_price_per_call_usd(self) -> dict[str, float]:
+        return {
+            "chatgpt": self.engine_price_chatgpt_usd,
+            "gemini": self.engine_price_gemini_usd,
+            "google_aio": self.engine_price_google_aio_usd,
+            "perplexity": self.engine_price_perplexity_usd,
+            "grok": self.engine_price_grok_usd,
+            "claude": self.engine_price_claude_usd,
+        }
+
     # Mention judge: "rules" (deterministic, no key needed) or "llm" (OpenAI).
     judge_mode: str = "rules"
     judge_model: str = "gpt-5-mini"

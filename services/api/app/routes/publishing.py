@@ -11,6 +11,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from services.api.app.audit_trail import record_audit_event
 from services.api.app.auth import AuthUser, MemberRole, has_client_access, require_roles
 from services.api.app.crypto import (
     decrypt_credentials,
@@ -199,13 +200,15 @@ async def create_publish_target(
                 """
                 INSERT INTO feeds_sites (client_id, mount_path, custom_domain)
                 VALUES (:cid, :mount, :domain)
-                ON CONFLICT (client_id) DO NOTHING
+                ON CONFLICT (client_id) DO UPDATE
+                SET mount_path = COALESCE(EXCLUDED.mount_path, feeds_sites.mount_path),
+                    custom_domain = COALESCE(EXCLUDED.custom_domain, feeds_sites.custom_domain)
                 """
             ),
             {
                 "cid": str(client_id),
                 "mount": body.config.get("mount_path", "/feeds"),
-                "domain": body.config.get("custom_domain"),
+                "domain": body.config.get("custom_domain") or body.config.get("subdomain"),
             },
         )
 
@@ -661,6 +664,20 @@ async def publish_content_item(
             """
         ),
         {"tid": str(target_id), "did": str(item_id), "cid": str(client_id)},
+    )
+    await record_audit_event(
+        db,
+        org_id=user.org_id,
+        actor=user.user_id,
+        action="content.publish_dispatched",
+        entity="content_item",
+        entity_id=item_id,
+        meta={
+            "client_id": str(client_id),
+            "before": {"status": str(item.status)},
+            "after": {"status": "scheduled", "publication_id": str(publication_id)},
+            "target_id": str(target_id),
+        },
     )
     await db.commit()
 
