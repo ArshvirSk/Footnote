@@ -140,7 +140,10 @@ def test_unified_fix_queue_honest_actions_and_gap_proof(
 
         gap_item = next(i for i in q_data["issues"] if i["issue_key"] == f"gap:{gid}")
         assert gap_item["remediation_mode"] == "do"
-        assert gap_item["action_label"] == "Fix now"
+        assert gap_item["action_label"] == "Create brief for this gap"
+
+        failed_item = next(i for i in q_data["issues"] if i["source_type"] == "failed_run")
+        assert failed_item["action_label"] == "Fix now"
 
         gsc_item = next(i for i in q_data["issues"] if i["issue_key"] == "integration:gsc")
         assert gsc_item["remediation_mode"] == "cannot_fix"
@@ -190,7 +193,12 @@ def test_unified_fix_queue_honest_actions_and_gap_proof(
         assert ok_ignore.status_code == 200
         assert ok_ignore.json()["after_status"] == "ignored"
 
-        # 4. Gap DO Fix now -> creates brief + moves gap to in_progress
+        # 4. Gap "Create brief for this gap" -> creates brief + moves gap to in_progress
+        list_q = client.get(f"/api/v1/clients/{cid}/fix/issues", headers=headers)
+        assert list_q.status_code == 200
+        gap_issue = next(i for i in list_q.json()["issues"] if i["issue_key"] == f"gap:{gid}")
+        assert gap_issue["action_label"] == "Create brief for this gap"
+
         apply_pre = client.post(
             f"/api/v1/clients/{cid}/fix/issues/gap:{gid}/apply?dry_run=true",
             headers=headers,
@@ -204,6 +212,7 @@ def test_unified_fix_queue_honest_actions_and_gap_proof(
         )
         assert apply_real.status_code == 200
         assert apply_real.json()["after"]["status"] == "in_progress"
+        created_item_id = apply_real.json()["after"]["content_item_id"]
 
         # Gap cannot be marked won without manual_override + reason
         bad_won = client.post(
@@ -213,26 +222,79 @@ def test_unified_fix_queue_honest_actions_and_gap_proof(
         )
         assert bad_won.status_code == 422
 
-        # 5. Gap Verify before proof -> still_present; after proving answer -> automatic won with proof_runs!
-        v_before = client.post(
-            f"/api/v1/clients/{cid}/fix/issues/gap:{gid}/verify",
-            headers=headers,
-        )
-        assert v_before.status_code == 200
-        assert v_before.json()["verification_result"] == "still_present"
+        # 5. PRD 1.7 Gap Auto-Win Proof Rules:
+        # 5a. Even with answers present, gap cannot auto-win while linked item is NOT published
+        v_not_pub = client.post(f"/api/v1/clients/{cid}/fix/issues/gap:{gid}/verify", headers=headers)
+        assert v_not_pub.status_code == 200
+        assert v_not_pub.json()["verification_result"] == "still_present"
+        assert "published" in v_not_pub.json()["verification_detail"].lower()
 
+        # Mark linked content item published 4 days ago (test setup for post-publish day windows)
         cur.execute(
-            "INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, status, raw_text, run_day, collected_at) "
-            "VALUES (%s, %s, 'chatgpt', 'api', 1, 'succeeded', 'Fix Honest Co leads compliance tracking.', CURRENT_DATE, now()) "
+            "UPDATE content_items SET status = 'published', published_at = now() - interval '4 days' WHERE id = %s",
+            (created_item_id,),
+        )
+
+        # 5b. Simulated (-mock) runs NEVER close a gap!
+        for day_offset, run_idx in [(3, 1), (2, 1)]:
+            cur.execute(
+                "INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, status, raw_text, model_label, raw_json, run_day, collected_at) "
+                "VALUES (%s, %s, 'chatgpt', 'api', %s, 'succeeded', 'Fix Honest Co mock', 'chatgpt-mock', '{\"mock\": true}'::jsonb, CURRENT_DATE - %s, now() - (%s || ' days')::interval) "
+                "RETURNING id",
+                (cid, pid, run_idx, day_offset, str(day_offset)),
+            )
+            mock_ans_id = str(cur.fetchone()[0])
+            cur.execute(
+                "INSERT INTO brand_mentions (answer_id, client_id, entity_kind, excerpt) VALUES (%s, %s, 'brand', 'Fix Honest Co mock')",
+                (mock_ans_id, cid),
+            )
+
+        v_sim = client.post(f"/api/v1/clients/{cid}/fix/issues/gap:{gid}/verify", headers=headers)
+        assert v_sim.status_code == 200
+        assert v_sim.json()["verification_result"] == "still_present"
+        assert v_sim.json()["after_status"] != "won"
+        assert "simulated" in v_sim.json()["verification_detail"].lower()
+
+        # 5c. Real runs on only 1 distinct day after publish -> still_present (requires >= 2 distinct days)
+        cur.execute(
+            "INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, status, raw_text, model_label, run_day, collected_at) "
+            "VALUES (%s, %s, 'gemini', 'api', 1, 'succeeded', 'Fix Honest Co day 1', 'gemini-2.5', CURRENT_DATE - 3, now() - interval '3 days') "
             "RETURNING id",
             (cid, pid),
         )
-        ans_id = str(cur.fetchone()[0])
+        ans_d1 = str(cur.fetchone()[0])
         cur.execute(
-            "INSERT INTO brand_mentions (answer_id, client_id, entity_kind, excerpt) "
-            "VALUES (%s, %s, 'brand', 'Fix Honest Co leads compliance tracking.')",
-            (ans_id, cid),
+            "INSERT INTO brand_mentions (answer_id, client_id, entity_kind, excerpt) VALUES (%s, %s, 'brand', 'Fix Honest Co day 1')",
+            (ans_d1, cid),
         )
+        v_one_day = client.post(f"/api/v1/clients/{cid}/fix/issues/gap:{gid}/verify", headers=headers)
+        assert v_one_day.status_code == 200
+        assert v_one_day.json()["verification_result"] == "still_present"
+
+        # 5d. Add 2 real NON-mention runs on a 2nd day so rate is 1/3 (33% < 50%) -> still_present
+        for idx in (1, 2):
+            cur.execute(
+                "INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, status, raw_text, model_label, run_day, collected_at) "
+                "VALUES (%s, %s, 'gemini', 'api', %s, 'succeeded', 'Unrelated answer', 'gemini-2.5', CURRENT_DATE - 1, now() - interval '1 day')",
+                (cid, pid, idx),
+            )
+        v_low_rate = client.post(f"/api/v1/clients/{cid}/fix/issues/gap:{gid}/verify", headers=headers)
+        assert v_low_rate.status_code == 200
+        assert v_low_rate.json()["verification_result"] == "still_present"
+
+        # 5e. Add real mention+citation runs so >= 50% across >= 2 distinct days -> automatic won!
+        for idx in (3, 4):
+            cur.execute(
+                "INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, status, raw_text, model_label, run_day, collected_at) "
+                "VALUES (%s, %s, 'gemini', 'api', %s, 'succeeded', 'Fix Honest Co wins compliance tracking.', 'gemini-2.5', CURRENT_DATE - 1, now() - interval '1 day') "
+                "RETURNING id",
+                (cid, pid, idx),
+            )
+            ans_win = str(cur.fetchone()[0])
+            cur.execute(
+                "INSERT INTO brand_mentions (answer_id, client_id, entity_kind, excerpt) VALUES (%s, %s, 'brand', 'Fix Honest Co wins compliance tracking.')",
+                (ans_win, cid),
+            )
 
         v_after = client.post(
             f"/api/v1/clients/{cid}/fix/issues/gap:{gid}/verify",
@@ -242,7 +304,7 @@ def test_unified_fix_queue_honest_actions_and_gap_proof(
         v_data = v_after.json()
         assert v_data["verification_result"] == "verified_fixed"
         assert v_data["after_status"] == "won"
-        assert len(v_data["proof_runs"]) >= 1
+        assert len(v_data["proof_runs"]) >= 2
 
         # Confirm automatic won did not set manual_override
         cur.execute("SELECT status, manual_override FROM gaps WHERE id = %s", (gid,))

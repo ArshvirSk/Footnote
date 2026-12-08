@@ -447,9 +447,26 @@ def test_post_publish_verification_and_prove_then_close(client: TestClient, m5_s
     assert row[2] is not None
     assert row[3] is None  # NOT closed to 'won' yet!
 
-    # 4. PROVE-THEN-CLOSE CLOSURE: Simulate collection pass citing the brand on this prompt today
+    # 4. PROVE-THEN-CLOSE CLOSURE: Single day is NOT enough (>= 2 distinct days post-publish required)
     today_str = datetime.now(UTC).date().isoformat()
-    answer_id = str(uuid4())
+    answer_day1 = str(uuid4())
+    answer_day2 = str(uuid4())
+    cur.execute(
+        """
+        UPDATE content_items SET published_at = now() - interval '3 days' WHERE id = %s;
+
+        INSERT INTO answers (id, client_id, prompt_id, engine, mode, run_index, status, collected_at, raw_json)
+        VALUES (%s, %s, %s, 'chatgpt', 'api', 0, 'succeeded', now() - interval '1 day', '{"test": true}'::jsonb);
+
+        INSERT INTO brand_mentions (answer_id, client_id, entity_kind)
+        VALUES (%s, %s, 'brand');
+        """,
+        (item_id, answer_day1, cid, prompt_id, answer_day1, cid),
+    )
+    day1_stats = client.portal.call(compute_rollup_for_day, today_str)
+    assert day1_stats.get("closed_proved_gaps", 0) == 0
+
+    # 5. Add a 2nd distinct UTC day of non-mock collection mentioning the brand -> closes to 'won'
     cur.execute(
         """
         INSERT INTO answers (id, client_id, prompt_id, engine, mode, run_index, status, collected_at, raw_json)
@@ -458,10 +475,9 @@ def test_post_publish_verification_and_prove_then_close(client: TestClient, m5_s
         INSERT INTO brand_mentions (answer_id, client_id, entity_kind)
         VALUES (%s, %s, 'brand');
         """,
-        (answer_id, cid, prompt_id, answer_id, cid),
+        (answer_day2, cid, prompt_id, answer_day2, cid),
     )
 
-    # 5. Nightly rollup verifies proof and transitions gap to 'won'
     rollup_stats = client.portal.call(compute_rollup_for_day, today_str)
     assert rollup_stats.get("closed_proved_gaps", 0) >= 1
 

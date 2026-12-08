@@ -113,7 +113,7 @@ class TestChecklistLogic:
 
     def test_checklist_links_include_client_id(self) -> None:
         item = next(i for i in checklist(WebsiteFacts(), "cid-1") if i["key"] == "brand_profile")
-        assert item["href"] == "/ops/websites/cid-1#brand"
+        assert item["href"] == "/ops/websites/cid-1#step-brand"
 
 
 # ──── API: list, demo filter, setup ────

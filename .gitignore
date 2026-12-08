@@ -21,3 +21,8 @@ venv/
 .freebuff/
 .agents/
 skills-lock.json
+
+# Test reports & local feeds output
+apps/web/playwright-report/
+apps/web/test-results/
+scratch/

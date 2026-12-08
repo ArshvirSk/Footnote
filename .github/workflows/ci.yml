@@ -98,3 +98,99 @@ jobs:
       - name: Type check
         working-directory: apps/web
         run: npx tsc --noEmit
+
+      - name: Unit tests (Vitest)
+        working-directory: apps/web
+        run: npm test
+
+      - name: Production build
+        working-directory: apps/web
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: footnote
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python dependencies
+        run: pip install -r services/api/requirements.txt -r services/workers/requirements.txt
+
+      - name: Apply migrations and seed
+        run: |
+          for f in db/migrations/*.sql; do psql -f "$f"; done
+          PYTHONPATH=. python -m services.api.scripts.seed
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: footnote
+          DATABASE_URL_SYNC: postgresql://postgres:postgres@localhost:5432/footnote
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/footnote
+          SUPABASE_JWT_SECRET: test-secret
+
+      - name: Install frontend & Playwright dependencies
+        working-directory: apps/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run build
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+
+      - name: Start API & Web servers and run Smoke + Playwright E2E
+        run: |
+          PYTHONPATH=. python -m uvicorn services.api.app.main:app --host 127.0.0.1 --port 8000 &
+          API_PID=$!
+          (cd apps/web && npx next start -p 3000) &
+          WEB_PID=$!
+          trap "kill $API_PID $WEB_PID || true" EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/api/v1/health && break || sleep 1; done
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/login && break || sleep 1; done
+          PYTHONPATH=. python scripts/e2e_smoke.py
+          cd apps/web && npm run test:e2e
+        env:
+          DATABASE_URL_SYNC: postgresql://postgres:postgres@localhost:5432/footnote
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/footnote
+          REDIS_URL: redis://localhost:6379/0
+          SUPABASE_JWT_SECRET: test-secret
+          ENCRYPTION_KEY: test-encryption-key-32bytes-padded!
+          ALLOW_MOCK_ENGINES: "false"
+          PLAYWRIGHT_API_URL: http://127.0.0.1:8000/api/v1
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
