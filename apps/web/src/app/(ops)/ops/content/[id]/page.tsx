@@ -14,6 +14,7 @@ import {
   FileText,
   GitCompare,
   Globe,
+  HelpCircle,
   History,
   Layers,
   Loader2,
@@ -37,6 +38,8 @@ import {
   PublicationRecord,
   VersionDiffResponse,
 } from "@/lib/api";
+import ActionButton from "@/components/ActionButton";
+import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
 
 export default function ContentWorkspacePage({
   params,
@@ -49,7 +52,7 @@ export default function ContentWorkspacePage({
   const [clientId, setClientId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   const [item, setItem] = useState<ContentItem | null>(null);
@@ -70,6 +73,15 @@ export default function ContentWorkspacePage({
   const [showApprovalModal, setShowApprovalModal] = useState(false);
   const [approvalAction, setApprovalAction] = useState<"approve" | "reject" | "request_changes">("approve");
   const [approvalComment, setApprovalComment] = useState("");
+
+  // Claim verification modal
+  const [claimModal, setClaimModal] = useState<{
+    index: number;
+    decision: "verify" | "waive";
+    claimText: string;
+    sourceText: string;
+  } | null>(null);
+  const [claimNote, setClaimNote] = useState("");
 
   // Publishing state
   const [publications, setPublications] = useState<PublicationRecord[]>([]);
@@ -120,15 +132,73 @@ export default function ContentWorkspacePage({
     if (!clientId) return;
     try {
       setActionLoading("save-version");
-      await contentApi.createVersion(clientId, itemId, {
+      const created = await contentApi.createVersion(clientId, itemId, {
         title: editorTitle,
         body_md: editorMd,
         claims: item?.current_version?.claims || [],
       });
-      setNotice("Revision saved as new version! Reset to in-review for signoff.");
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Saved Revision v${created.version_no}`,
+        summary: `Saved "${editorTitle}" (${created.word_count} words) as v${created.version_no} and opened an approval gate.`,
+        tone: "success",
+        changes: [{ label: "Version", before: `v${currentVer?.version_no ?? 1}`, after: `v${created.version_no}` }],
+        metrics: [
+          { label: "Version", value: `v${created.version_no}` },
+          { label: "Words", value: String(created.word_count) },
+          { label: "Status", value: created.status },
+        ],
+      });
       await loadItem(clientId);
     } catch (err: any) {
       setError(err?.message || "Failed to save revision");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleSubmitClaimDecision = async () => {
+    if (!clientId || !currentVer?.id || !claimModal) return;
+    const trimmed = claimNote.trim();
+    if (trimmed.length < 5) {
+      setError("Please enter a verification or waiver note (at least 5 characters).");
+      return;
+    }
+    try {
+      setActionLoading("claim-verify");
+      setError(null);
+      const res = await contentApi.verifyClaim(clientId, itemId, currentVer.id, claimModal.index, {
+        decision: claimModal.decision,
+        note: trimmed,
+      });
+      setClaimModal(null);
+      setClaimNote("");
+      setReceipt({
+        clientId,
+        kind: res.new_status === "verified" ? "DO" : "MARK",
+        title:
+          res.new_status === "verified"
+            ? `Claim #${res.claim_index + 1} Verified`
+            : `Claim #${res.claim_index + 1} Waived with Reason`,
+        summary: `Persisted by ${res.verified_by}. ${res.unverified_remaining} claim(s) remaining before signoff.`,
+        tone: res.unverified_remaining === 0 ? "success" : "info",
+        changes: [
+          {
+            label: `Claim #${res.claim_index + 1}`,
+            before: res.previous_status,
+            after: res.new_status,
+          },
+        ],
+        metrics: [
+          { label: "Verified By", value: res.verified_by },
+          { label: "Remaining Unverified", value: String(res.unverified_remaining) },
+          { label: "Note", value: res.verification_note },
+        ],
+      });
+      await loadItem(clientId);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to persist claim verification");
     } finally {
       setActionLoading(null);
     }
@@ -151,7 +221,7 @@ export default function ContentWorkspacePage({
     if (!clientId || !item?.current_version?.approval_id) return;
     try {
       setActionLoading("approval-action");
-      await contentApi.actionApproval(
+      const res = await contentApi.actionApproval(
         clientId,
         item.current_version.approval_id,
         approvalAction,
@@ -159,7 +229,14 @@ export default function ContentWorkspacePage({
       );
       setShowApprovalModal(false);
       setApprovalComment("");
-      setNotice(`Approval decided: ${approvalAction}`);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Approval Gate: ${approvalAction.replace("_", " ").toUpperCase()}`,
+        summary: `Updated "${item.title}" to status "${res.new_status}".`,
+        tone: approvalAction === "approve" ? "success" : "info",
+        changes: [{ label: "Item Status", before: item.status, after: res.new_status }],
+      });
       await loadItem(clientId);
     } catch (err: any) {
       setError(err?.message || "Failed to decide approval");
@@ -189,12 +266,23 @@ export default function ContentWorkspacePage({
     try {
       setActionLoading("publish");
       setError(null);
-      await publishingApi.publishItem(clientId, itemId, {
+      const res = await publishingApi.publishItem(clientId, itemId, {
         target_id: selectedTargetId || undefined,
         post_status: postStatus,
       });
       setShowPublishModal(false);
-      setNotice("Publication dispatched! Verifying live status...");
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: "Publication Dispatched",
+        summary: res.message || `Published content item (ID: ${res.publication_id.slice(0, 8)}, status: ${res.status}).`,
+        tone: "success",
+        metrics: [
+          { label: "Publication ID", value: res.publication_id.slice(0, 8) },
+          { label: "Target ID", value: res.target_id.slice(0, 8) },
+          { label: "Status", value: res.status },
+        ],
+      });
       await loadItem(clientId);
     } catch (err: any) {
       setError(err?.message || "Publish blocked: Ensure version approval gate is signed off.");
@@ -216,14 +304,18 @@ export default function ContentWorkspacePage({
   const isApproved = item?.status === "approved";
   const isPublished = item?.status === "published";
   const pendingApproval = currentVer?.approval_status === "pending";
+  const claimsList = currentVer?.claims || [];
+  const unverifiedClaimsCount = claimsList.filter(
+    (c) => !["verified", "waived"].includes(String(c?.status || "").toLowerCase())
+  ).length;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="space-y-6 w-full pb-12">
       {/* Top Breadcrumb & Status Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div className="flex items-center gap-3">
           <Link
-            href="/ops/pipeline"
+            href="/ops/content#pipeline"
             className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -252,9 +344,18 @@ export default function ContentWorkspacePage({
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Type: <span className="font-medium text-slate-700 uppercase">{item?.type}</span> &bull; Slug:{" "}
-              <code className="text-slate-600">/{item?.slug || "pending"}</code>
+            <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+              <span>What this page is for: edit drafts, verify factual claims, clear signoff gates, and publish approved pages.</span>
+              <span>&bull; Type: <span className="font-medium text-slate-700 uppercase">{item?.type}</span></span>
+              <span>&bull; Slug: <code className="text-slate-600">/{item?.slug || "pending"}</code></span>
+              <Link
+                href="/methodology"
+                title="How grounded content & claim gates work"
+                className="inline-flex items-center gap-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>?</span>
+              </Link>
             </p>
           </div>
         </div>
@@ -263,6 +364,7 @@ export default function ContentWorkspacePage({
         <div className="flex items-center gap-2">
           {pendingApproval && (
             <button
+              type="button"
               onClick={() => {
                 setApprovalAction("approve");
                 setShowApprovalModal(true);
@@ -270,12 +372,13 @@ export default function ContentWorkspacePage({
               className="inline-flex items-center px-3.5 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-700 shadow-sm transition"
             >
               <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
-              Signoff Gate
+              Review Signoff Gate{unverifiedClaimsCount > 0 ? ` (${unverifiedClaimsCount} unverified)` : ""}
             </button>
           )}
 
           {isApproved && (
             <button
+              type="button"
               onClick={openPublishModal}
               disabled={actionLoading === "publish"}
               className="inline-flex items-center px-3.5 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-medium hover:bg-slate-800 shadow-sm transition disabled:opacity-50"
@@ -285,7 +388,7 @@ export default function ContentWorkspacePage({
               ) : (
                 <Send className="w-3.5 h-3.5 mr-1.5" />
               )}
-              Publish Content
+              Choose Target & Publish
             </button>
           )}
 
@@ -314,18 +417,8 @@ export default function ContentWorkspacePage({
         </div>
       </div>
 
-      {/* Alerts */}
-      {notice && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between shadow-2xs animate-in fade-in">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <button onClick={() => setNotice(null)} className="text-emerald-600 hover:text-emerald-800">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+      {/* Execution Receipt */}
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between shadow-2xs animate-in fade-in">
@@ -465,18 +558,26 @@ export default function ContentWorkspacePage({
                 </button>
               </div>
 
-              <button
-                onClick={handleSaveRevision}
-                disabled={actionLoading === "save-version"}
-                className="inline-flex items-center px-3.5 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-medium hover:bg-slate-800 shadow-sm transition disabled:opacity-50"
-              >
-                {actionLoading === "save-version" ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                ) : (
-                  <Save className="w-3.5 h-3.5 mr-1.5" />
-                )}
-                Save Revision (New Version)
-              </button>
+              <ActionButton
+                label="Save Revision (New Version)"
+                kind="DO"
+                variant="primary"
+                size="sm"
+                busy={actionLoading === "save-version"}
+                icon={<Save className="w-3.5 h-3.5" />}
+                whatThisDoes="Creates a new immutable draft version from your Markdown edits and re-opens the approval gate."
+                onPreview={
+                  clientId
+                    ? () =>
+                        contentApi.previewCreateVersion(clientId, itemId, {
+                          title: editorTitle,
+                          body_md: editorMd,
+                          claims: item?.current_version?.claims || [],
+                        })
+                    : undefined
+                }
+                onRun={handleSaveRevision}
+              />
             </div>
           </div>
 
@@ -580,9 +681,11 @@ export default function ContentWorkspacePage({
                         Claim #{idx + 1}
                       </span>
                       <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded capitalize ${
                           claim.status === "verified"
                             ? "bg-emerald-100 text-emerald-800"
+                            : claim.status === "waived"
+                            ? "bg-slate-100 text-slate-700"
                             : "bg-amber-100 text-amber-800"
                         }`}
                       >
@@ -590,20 +693,64 @@ export default function ContentWorkspacePage({
                       </span>
                     </div>
                     <p className="text-sm font-medium text-slate-800">
-                      "{claim.text || claim.claim}"
+                      &ldquo;{claim.text || claim.claim}&rdquo;
                     </p>
+                    {(claim.verified_by || claim.verification_note) && (
+                      <div className="mt-2 rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-2 text-[11px] text-slate-600 space-y-0.5">
+                        <div>
+                          <span className="font-semibold text-slate-800">
+                            {claim.status === "waived" ? "Waived by" : "Verified by"}:
+                          </span>{" "}
+                          {claim.verified_by || "Operator"}
+                          {claim.verified_at ? ` · ${new Date(claim.verified_at).toLocaleString()}` : ""}
+                        </div>
+                        {claim.verification_note && (
+                          <div className="text-slate-600">
+                            <span className="font-semibold text-slate-700">Note:</span> {claim.verification_note}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                    <span className="truncate max-w-[200px]">
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span className="truncate max-w-[180px]">
                       Source: <strong>{claim.source || "Client proof points"}</strong>
                     </span>
-                    <button
-                      onClick={() => setNotice(`Claim #${idx + 1} marked verified in session.`)}
-                      className="text-xs text-emerald-700 font-medium hover:underline flex items-center gap-1"
-                    >
-                      <Check className="w-3 h-3" /> Verify
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClaimModal({
+                            index: idx,
+                            decision: "verify",
+                            claimText: String(claim.text || claim.claim || ""),
+                            sourceText: String(claim.source || "Client proof points"),
+                          });
+                          setClaimNote(String(claim.verification_note || `Verified against ${claim.source || "client proof points"}`));
+                        }}
+                        className="text-xs text-emerald-700 font-semibold hover:underline flex items-center gap-1"
+                      >
+                        <Check className="w-3 h-3" /> {claim.status === "verified" ? "Re-verify" : "Verify Claim"}
+                      </button>
+                      {claim.status !== "verified" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClaimModal({
+                              index: idx,
+                              decision: "waive",
+                              claimText: String(claim.text || claim.claim || ""),
+                              sourceText: String(claim.source || "Client proof points"),
+                            });
+                            setClaimNote(String(claim.verification_note || ""));
+                          }}
+                          className="text-xs text-slate-600 font-medium hover:underline"
+                        >
+                          Waive (reason)
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))
@@ -918,6 +1065,28 @@ export default function ContentWorkspacePage({
                 </div>
               </div>
 
+              {approvalAction === "approve" && unverifiedClaimsCount > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                    Approval blocked: {unverifiedClaimsCount} unverified claim(s)
+                  </div>
+                  <p>
+                    Every factual claim in v{currentVer?.version_no ?? 1} must be verified or waived with a recorded reason before signoff can approve publishing.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowApprovalModal(false);
+                      setActiveTab("claims");
+                    }}
+                    className="text-xs font-semibold text-amber-900 underline"
+                  >
+                    Go to Claims &amp; Grounding tab
+                  </button>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Reviewer Notes / Feedback
@@ -939,18 +1108,109 @@ export default function ContentWorkspacePage({
                 >
                   Cancel
                 </button>
+                <ActionButton
+                  label={
+                    approvalAction === "approve"
+                      ? "Approve Draft for Publishing"
+                      : approvalAction === "request_changes"
+                      ? "Request Draft Revisions"
+                      : "Reject Draft"
+                  }
+                  kind={approvalAction === "approve" ? "DO" : "MARK"}
+                  variant="primary"
+                  size="sm"
+                  busy={actionLoading === "approval-action"}
+                  disabled={approvalAction === "approve" && unverifiedClaimsCount > 0}
+                  icon={<Check className="w-3.5 h-3.5" />}
+                  whatThisDoes={
+                    approvalAction === "approve"
+                      ? "Marks this draft approved so it can be published to a target."
+                      : "Records reviewer feedback without approving the draft."
+                  }
+                  onPreview={
+                    clientId && item?.current_version?.approval_id
+                      ? () =>
+                          contentApi.previewActionApproval(
+                            clientId,
+                            item.current_version!.approval_id!,
+                            approvalAction,
+                            approvalComment || undefined
+                          )
+                      : undefined
+                  }
+                  onRun={handleDecideApproval}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Claim Verify / Waive Modal */}
+      {claimModal && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {claimModal.decision === "verify"
+                    ? `Verify Claim #${claimModal.index + 1}`
+                    : `Waive Claim #${claimModal.index + 1} with Reason`}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Persists verifier identity, timestamp, and note on this version.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClaimModal(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 space-y-1">
+                <div className="font-semibold text-slate-900">&ldquo;{claimModal.claimText}&rdquo;</div>
+                <div className="text-slate-500">Source: {claimModal.sourceText}</div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {claimModal.decision === "verify" ? "Verification Evidence / Note *" : "Reason for Waiver *"}
+                </label>
+                <textarea
+                  rows={3}
+                  value={claimNote}
+                  onChange={(e) => setClaimNote(e.target.value)}
+                  placeholder={
+                    claimModal.decision === "verify"
+                      ? "e.g. Confirmed in Q3 product benchmark sheet (p. 4)."
+                      : "e.g. Subjective editorial framing waived by client legal review."
+                  }
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">Minimum 5 characters. Recorded in audit trail.</p>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={handleDecideApproval}
-                  disabled={actionLoading === "approval-action"}
-                  className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-medium hover:bg-slate-800 shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                  onClick={() => setClaimModal(null)}
+                  className="px-4 py-2 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  {actionLoading === "approval-action" ? (
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSubmitClaimDecision}
+                  disabled={actionLoading === "claim-verify" || claimNote.trim().length < 5}
+                  className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {actionLoading === "claim-verify" ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <Check className="w-3.5 h-3.5" />
                   )}
-                  Confirm Decision
+                  {claimModal.decision === "verify" ? "Persist Claim Verification" : "Persist Claim Waiver"}
                 </button>
               </div>
             </div>
@@ -1050,19 +1310,18 @@ export default function ContentWorkspacePage({
                 >
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  onClick={executePublish}
-                  disabled={!isApproved || actionLoading === "publish" || publishTargets.length === 0}
-                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg disabled:opacity-50 transition flex items-center gap-1.5"
-                >
-                  {actionLoading === "publish" ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Send className="w-3.5 h-3.5" />
-                  )}
-                  Execute Publication
-                </button>
+                <ActionButton
+                  label="Publish to Target"
+                  kind="DO"
+                  variant="primary"
+                  size="xs"
+                  busy={actionLoading === "publish"}
+                  disabled={!isApproved || publishTargets.length === 0}
+                  icon={<Send className="w-3.5 h-3.5" />}
+                  whatThisDoes="Publishes the approved draft to the selected CMS target and checks HTTP status + JSON-LD."
+                  onPreview={clientId ? () => publishingApi.previewPublishItem(clientId, itemId, { target_id: selectedTargetId || undefined, post_status: postStatus }) : undefined}
+                  onRun={executePublish}
+                />
               </div>
             </div>
           </div>

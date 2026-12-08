@@ -20,6 +20,8 @@ import {
   portalApi,
   getSelectedClientId,
 } from "@/lib/api";
+import ActionButton from "@/components/ActionButton";
+import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
 
 export default function ClientApprovalsPage() {
   const [clientId, setClientId] = useState<string | null>(null);
@@ -27,7 +29,7 @@ export default function ClientApprovalsPage() {
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<PortalApprovalItem[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   // Tab: pending vs all
@@ -80,7 +82,23 @@ export default function ClientApprovalsPage() {
     try {
       setActionLoading(item.id);
       await portalApi.decideApproval(item.id, action, customComment);
-      setNotice(`Decision submitted: ${action.replace("_", " ")}`);
+      const actionLabel = action === "approved" ? "Approved" : action === "rejected" ? "Rejected" : "Changes Requested";
+      setReceipt({
+        clientId: clientId ?? undefined,
+        kind: "DO",
+        title: `${item.subject_type.toUpperCase()} Signoff: ${actionLabel}`,
+        summary:
+          action === "approved"
+            ? `You approved "${item.title}". It is now cleared for publication on your configured target or portal.`
+            : `Recorded "${actionLabel}" on "${item.title}". Your agency team has been notified.`,
+        tone: action === "approved" ? "success" : "info",
+        changes: [{ label: item.title, before: item.status, after: action }],
+        metrics: [
+          { label: "Gate", value: item.subject_type },
+          { label: "Decision", value: actionLabel },
+        ],
+        primaryLink: action === "approved" ? { label: "View Shipped Content", href: "/portal/content" } : undefined,
+      });
       setSelectedItem(null);
       setComment("");
       await loadApprovals(clientId || undefined);
@@ -99,7 +117,7 @@ export default function ClientApprovalsPage() {
   const pendingCount = items.filter((i) => i.status === "pending").length;
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-12 animate-in fade-in duration-300">
+    <div className="space-y-6 w-full pb-12 animate-in fade-in duration-300">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
@@ -136,18 +154,8 @@ export default function ClientApprovalsPage() {
         </div>
       )}
 
-      {/* Notices */}
-      {notice && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between shadow-2xs animate-in fade-in">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <button onClick={() => setNotice(null)} className="text-emerald-600 hover:text-emerald-800">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+      {/* Execution Receipt */}
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between shadow-2xs animate-in fade-in">
@@ -289,19 +297,18 @@ export default function ClientApprovalsPage() {
                       Feedback
                     </button>
 
-                    <button
-                      onClick={() => handleAction(item, "approved", "Approved via client portal")}
-                      disabled={isActing || isViewer}
+                    <ActionButton
+                      label="Approve for Publish"
+                      kind="DO"
+                      variant="primary"
+                      size="xs"
+                      busy={isActing}
+                      disabled={isViewer}
                       title={isViewer ? "Viewer mode is read-only" : undefined}
-                      className="inline-flex items-center px-4 py-1.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition text-xs font-medium shadow-2xs disabled:opacity-50"
-                    >
-                      {isActing ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                      ) : (
-                        <Check className="w-3.5 h-3.5 mr-1.5" />
-                      )}
-                      Approve
-                    </button>
+                      whatThisDoes="Signs off this approval gate so the agency or automated publisher can publish it."
+                      icon={<Check className="w-3.5 h-3.5" />}
+                      onRun={() => handleAction(item, "approved", "Approved via client portal")}
+                    />
                   </div>
                 )}
               </div>

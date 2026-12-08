@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from services.api.app.audit_trail import record_audit_event
 from services.api.app.auth import (
@@ -26,6 +27,13 @@ from services.api.app.model_detector import (
     get_model_drift_summary,
     get_model_release_events,
     rebaseline_prompts,
+)
+from services.api.app.preview import (
+    ActionPreviewPayload,
+    preview_daemon_trigger,
+    preview_maintenance_prune,
+    preview_rebaseline,
+    preview_reparse,
 )
 from services.api.app.retention import get_table_counts, prune_database_records
 from services.workers.app.daemon import execute_daemon_cycle, get_daemon_status
@@ -823,17 +831,104 @@ async def get_spend_analytics(
 # 4. Billing Limits & Safety Controls
 # ─────────────────────────────────────────────────────────────────────────────
 
+DEFAULT_BILLING_LIMITS: dict[str, Any] = {
+    "max_prompts": 1000,
+    "max_monthly_spend_usd": 500.0,
+    "max_runs_per_day": 50,
+}
+
+
+def _normalize_billing_limits(settings_dict: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
+    raw_limits = (settings_dict or {}).get("billing_limits")
+    configured = isinstance(raw_limits, dict) and any(
+        raw_limits.get(k) is not None for k in ("max_prompts", "max_monthly_spend_usd", "max_runs_per_day")
+    )
+    merged = {
+        "max_prompts": int(raw_limits["max_prompts"])
+        if isinstance(raw_limits, dict) and raw_limits.get("max_prompts") is not None
+        else DEFAULT_BILLING_LIMITS["max_prompts"],
+        "max_monthly_spend_usd": float(raw_limits["max_monthly_spend_usd"])
+        if isinstance(raw_limits, dict) and raw_limits.get("max_monthly_spend_usd") is not None
+        else DEFAULT_BILLING_LIMITS["max_monthly_spend_usd"],
+        "max_runs_per_day": int(raw_limits["max_runs_per_day"])
+        if isinstance(raw_limits, dict) and raw_limits.get("max_runs_per_day") is not None
+        else DEFAULT_BILLING_LIMITS["max_runs_per_day"],
+    }
+    return merged, configured
+
+
+@router.get("/billing-limits")
+async def list_billing_limits(
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[dict[str, Any]]:
+    """List saved safety & billing limits for all accessible clients in the org."""
+    res = await db.execute(
+        text(
+            """
+            SELECT c.id, c.name, c.primary_domain, c.settings,
+                   (SELECT COUNT(*) FROM prompts p WHERE p.client_id = c.id AND p.is_active = true) AS active_prompts
+            FROM clients c
+            WHERE c.org_id = CAST(:oid AS uuid)
+            ORDER BY c.created_at ASC
+            """
+        ),
+        {"oid": str(user.org_id)},
+    )
+    items: list[dict[str, Any]] = []
+    for row in res.mappings().all():
+        limits, configured = _normalize_billing_limits(row["settings"] if isinstance(row["settings"], dict) else {})
+        items.append(
+            {
+                "client_id": str(row["id"]),
+                "client_name": row["name"],
+                "primary_domain": row["primary_domain"],
+                "active_prompts": int(row["active_prompts"] or 0),
+                "configured": configured,
+                "billing_limits": limits,
+            }
+        )
+    return items
+
+
+@router.get("/clients/{client_id}/billing-limits")
+async def get_client_billing_limits(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    """Retrieve saved billing limits for a single client."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    res = await db.execute(
+        text("SELECT id, name, settings FROM clients WHERE id = :cid"),
+        {"cid": str(client_id)},
+    )
+    row = res.first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+    limits, configured = _normalize_billing_limits(row.settings if isinstance(row.settings, dict) else {})
+    return {
+        "client_id": str(row.id),
+        "client_name": row.name,
+        "configured": configured,
+        "billing_limits": limits,
+    }
+
+
 @router.patch("/clients/{client_id}/billing-limits")
 async def update_billing_limits(
     client_id: UUID,
     req: BillingLimitsUpdateRequest,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = Query(default=False),
+) -> Any:
     """Configure safety caps: max prompt count, monthly spend limit ($USD), and runs/day."""
-    await has_client_access(user, client_id, db)
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     c_res = await db.execute(
-        text("SELECT id, settings FROM clients WHERE id = :cid"),
+        text("SELECT id, name, settings FROM clients WHERE id = :cid"),
         {"cid": str(client_id)},
     )
     c_row = c_res.first()
@@ -841,7 +936,8 @@ async def update_billing_limits(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
 
     settings_dict = dict(c_row.settings or {})
-    limits = dict(settings_dict.get("billing_limits", {}))
+    before_limits, _ = _normalize_billing_limits(settings_dict)
+    limits = dict(before_limits)
 
     if req.max_prompts is not None:
         limits["max_prompts"] = req.max_prompts
@@ -850,10 +946,39 @@ async def update_billing_limits(
     if req.max_runs_per_day is not None:
         limits["max_runs_per_day"] = req.max_runs_per_day
 
+    if dry_run:
+        return ActionPreviewPayload(
+            action_key="admin.update_billing_limits",
+            title=f"Update safety caps for {c_row.name}",
+            kind="DO",
+            summary="Saves updated prompt, monthly LLM spend, and daily run limits to the client configuration.",
+            what_will_happen=[
+                f"Monthly spend cap: ${before_limits['max_monthly_spend_usd']:.2f} -> ${limits['max_monthly_spend_usd']:.2f}",
+                f"Active prompt cap: {before_limits['max_prompts']} -> {limits['max_prompts']} prompts",
+                f"Daily run cap: {before_limits['max_runs_per_day']} -> {limits['max_runs_per_day']} runs/day",
+                "Write a billing_limits.updated event to the audit log",
+            ],
+            what_will_not_change=[
+                "Will NOT charge any card or modify external billing",
+                "Will NOT pause or delete existing prompts automatically",
+            ],
+            counts={
+                "max_monthly_spend_usd": limits["max_monthly_spend_usd"],
+                "max_prompts": limits["max_prompts"],
+                "max_runs_per_day": limits["max_runs_per_day"],
+            },
+            estimated_api_calls=0,
+            estimated_cost_usd=0.0,
+            estimated_seconds=1,
+            publishes_externally=False,
+            reversible=True,
+            reversibility_note="Can be updated or reverted to prior caps immediately.",
+        )
+
     settings_dict["billing_limits"] = limits
 
     await db.execute(
-        text("UPDATE clients SET settings = :settings WHERE id = :cid"),
+        text("UPDATE clients SET settings = CAST(:settings AS jsonb) WHERE id = :cid"),
         {"cid": str(client_id), "settings": json.dumps(settings_dict)},
     )
     await record_audit_event(
@@ -863,11 +988,19 @@ async def update_billing_limits(
         action="billing_limits.updated",
         entity="client",
         entity_id=client_id,
-        meta=limits,
+        meta={
+            "client_id": str(client_id),
+            "before_limits": before_limits,
+            "after_limits": limits,
+        },
     )
     await db.commit()
 
-    return {"client_id": client_id, "billing_limits": limits}
+    return {
+        "client_id": str(client_id),
+        "before_limits": before_limits,
+        "billing_limits": limits,
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -926,8 +1059,15 @@ async def trigger_reparse(
     req: ReparseRequest,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = False,
+) -> Any:
     """Trigger re-parsing of raw answer responses into citations and mentions."""
+    if req.client_id:
+        await has_client_access(user, req.client_id, db)
+    if dry_run:
+        preview = await preview_reparse(db, org_id=user.org_id, client_id=req.client_id, engine=req.engine)
+        return JSONResponse(status_code=200, content=preview.model_dump())
+
     where_clauses: list[str] = []
     params: dict[str, Any] = {}
 
@@ -935,7 +1075,6 @@ async def trigger_reparse(
         where_clauses.append("c.org_id = :oid")
         params["oid"] = str(user.org_id)
     if req.client_id:
-        await has_client_access(user, req.client_id, db)
         where_clauses.append("a.client_id = :cid")
         params["cid"] = str(req.client_id)
     if req.engine:
@@ -1029,8 +1168,12 @@ async def trigger_rebaseline(
     req: RebaselineRequest,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = False,
+) -> Any:
     """Trigger re-baselining of prompts for a newly drifted or upgraded model."""
+    if dry_run:
+        preview = await preview_rebaseline(db, engine=req.engine, client_id=req.client_id)
+        return JSONResponse(status_code=200, content=preview.model_dump())
     updated = await rebaseline_prompts(
         db,
         engine=req.engine,
@@ -1065,8 +1208,15 @@ async def rebaseline_for_release(
     release_id: UUID,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = False,
+) -> Any:
     """Trigger re-baselining specifically for the engine associated with a detected release event."""
+    if dry_run:
+        try:
+            preview = await preview_rebaseline(db, release_id=release_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
     event_row = (
         await db.execute(
             text("SELECT id, CAST(engine AS text) as engine, model_label FROM model_release_events WHERE id = CAST(:id AS uuid)"),
@@ -1120,8 +1270,12 @@ async def trigger_daemon_cycle(
     req: DaemonTriggerRequest,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = False,
+) -> Any:
     """Manually trigger background daemon scheduled cycle."""
+    if dry_run:
+        preview = await preview_daemon_trigger(db, tasks=req.tasks)
+        return JSONResponse(status_code=200, content=preview.model_dump())
     res = await execute_daemon_cycle(db, tasks=req.tasks)
     await record_audit_event(
         db,
@@ -1149,8 +1303,19 @@ async def prune_maintenance_data(
     req: MaintenancePruneRequest,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+    dry_run: bool = False,
+) -> Any:
     """Prune expired error logs, failed runs, and stale historical answers."""
+    if dry_run:
+        preview = await preview_maintenance_prune(
+            db,
+            failed_answers_days=req.failed_answers_days,
+            historical_answers_days=req.historical_answers_days,
+            agent_runs_days=req.agent_runs_days,
+            audit_logs_days=req.audit_logs_days,
+            client_id=req.client_id,
+        )
+        return JSONResponse(status_code=200, content=preview.model_dump())
     result = await prune_database_records(
         db,
         failed_answers_days=req.failed_answers_days,

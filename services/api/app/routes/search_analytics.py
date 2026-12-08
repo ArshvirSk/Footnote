@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from services.api.app.auth import (
     AuthUser,
     get_current_user,
@@ -13,6 +14,7 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_search_sync
 from services.api.app.search_analytics import (
     AIReferrerBreakdown,
     SearchSummary,
@@ -88,12 +90,16 @@ async def search_queries(
 async def trigger_search_sync(
     client_id: UUID,
     days: int = Query(14, ge=1, le=90),
+    dry_run: bool = False,
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> dict[str, Any]:
+) -> Any:
     """Trigger an on-demand synchronization of search console and GA4 data."""
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if dry_run:
+        preview = await preview_search_sync(db, client_id, days=days)
+        return JSONResponse(status_code=200, content=preview.model_dump())
     res = await seed_or_sync_client_search_data(db, client_id=client_id, days=days)
     await db.commit()
     return res

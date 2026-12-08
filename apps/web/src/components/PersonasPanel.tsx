@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, websites, type Persona } from "../lib/api";
+import ActionReceipt, { type ReceiptData } from "./ActionReceipt";
 
 interface PersonasPanelProps {
   clientId: string;
@@ -19,6 +20,7 @@ export default function PersonasPanel({ clientId, personas, onChanged }: Persona
   const [editDescription, setEditDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   const inputClass =
     "w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-slate-900";
@@ -28,13 +30,22 @@ export default function PersonasPanel({ clientId, personas, onChanged }: Persona
     if (!name.trim()) return;
     setBusy(true);
     setError(null);
+    const createdName = name.trim();
+    const createdDesc = description.trim() || undefined;
     try {
       await websites.personas.create(clientId, {
-        name: name.trim(),
-        description: description.trim() || undefined,
+        name: createdName,
+        description: createdDesc,
       });
       setName("");
       setDescription("");
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Added Buyer Persona: ${createdName}`,
+        summary: `Saved "${createdName}" for prompt generation and content targeting.`,
+        tone: "success",
+      });
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add persona");
@@ -46,12 +57,20 @@ export default function PersonasPanel({ clientId, personas, onChanged }: Persona
   async function saveEdit(personaId: string) {
     setBusy(true);
     setError(null);
+    const updatedName = editName.trim();
     try {
       await api.patch<Persona>(`/clients/${clientId}/personas/${personaId}`, {
-        name: editName.trim(),
+        name: updatedName,
         description: editDescription.trim(),
       });
       setEditingId(null);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Updated Buyer Persona: ${updatedName}`,
+        summary: "Saved updated persona details.",
+        tone: "success",
+      });
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update persona");
@@ -60,10 +79,18 @@ export default function PersonasPanel({ clientId, personas, onChanged }: Persona
     }
   }
 
-  async function onDelete(personaId: string) {
+  async function onDelete(persona: Persona) {
     setError(null);
     try {
-      await websites.personas.remove(clientId, personaId);
+      await websites.personas.remove(clientId, persona.id);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: `Removed Buyer Persona: ${persona.name}`,
+        summary: `Deleted "${persona.name}" from website personas.`,
+        tone: "info",
+        changes: [{ label: persona.name, before: "active", after: "removed" }],
+      });
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete persona");
@@ -72,6 +99,7 @@ export default function PersonasPanel({ clientId, personas, onChanged }: Persona
 
   return (
     <div className="space-y-4">
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
       {error && (
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>
       )}
@@ -137,7 +165,7 @@ export default function PersonasPanel({ clientId, personas, onChanged }: Persona
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onDelete(p.id)}
+                    onClick={() => void onDelete(p)}
                     className="text-slate-300 hover:text-rose-500"
                     aria-label={`Delete ${p.name}`}
                   >

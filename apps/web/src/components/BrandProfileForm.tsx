@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { websites, type BrandProfile } from "../lib/api";
+import ActionReceipt, { type ReceiptData } from "./ActionReceipt";
 
 interface BrandProfileFormProps {
   clientId: string;
@@ -30,7 +31,7 @@ export default function BrandProfileForm({ clientId, profile, onSaved }: BrandPr
   const [themeHtml, setThemeHtml] = useState(profile.theme_html ?? "");
   const [themeCss, setThemeCss] = useState(profile.theme_css ?? "");
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // The parent keys this component by profile.updated_at, so a fresh save
@@ -40,7 +41,7 @@ export default function BrandProfileForm({ clientId, profile, onSaved }: BrandPr
     e.preventDefault();
     setSaving(true);
     setError(null);
-    setSaved(false);
+    setReceipt(null);
     try {
       const updated = await websites.brandProfile.put(clientId, {
         voice: voice.trim() || null,
@@ -56,9 +57,14 @@ export default function BrandProfileForm({ clientId, profile, onSaved }: BrandPr
           .map((a) => a.trim())
           .filter(Boolean),
       });
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: "Brand Profile Saved",
+        summary: `Updated voice, ${updated.products?.length ?? 0} product(s), ${updated.proof_points?.length ?? 0} proof point(s), and ${updated.banned_claims?.length ?? 0} banned claim guardrail(s).`,
+        tone: "success",
+      });
       onSaved(updated);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save brand profile");
     } finally {
@@ -282,6 +288,8 @@ export default function BrandProfileForm({ clientId, profile, onSaved }: BrandPr
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>
       )}
 
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
+
       <div className="flex items-center gap-3">
         <button
           type="submit"
@@ -290,12 +298,7 @@ export default function BrandProfileForm({ clientId, profile, onSaved }: BrandPr
         >
           {saving ? "Saving…" : "Save brand profile"}
         </button>
-        {saved && (
-          <span className="flex items-center text-sm text-emerald-600 font-medium">
-            <Check className="w-4 h-4 mr-1" /> Saved
-          </span>
-        )}
-        {profile.updated_at && !saved && (
+        {profile.updated_at && (
           <span className="text-xs text-slate-400">
             Last saved {new Date(profile.updated_at).toLocaleString()}
           </span>
