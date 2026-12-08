@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from services.api.app.auth import (
     AuthUser,
@@ -21,6 +22,11 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import (
+    preview_outreach_discover,
+    preview_outreach_dispatch,
+    preview_outreach_draft_pitch,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -173,15 +179,19 @@ async def discover_outreach_targets(
     client_id: UUID,
     days: int = Query(30, ge=7, le=180),
     min_citations: int = Query(3, ge=1),
+    dry_run: bool = False,
     user: AuthUser = Depends(require_roles(*OPS_ROLES)),
     db: AsyncSession = Depends(get_db),
-) -> DiscoverTargetsResponse:
+) -> DiscoverTargetsResponse | JSONResponse:
     """Auto-discover high-citation domains where the brand is absent.
 
     Mines domain_citation_daily and answer_citations to find domains frequently
     cited by AI engines where is_brand_owned = false and no competitor linkage.
     """
     await has_client_access(client_id, user, db)
+    if dry_run:
+        preview = await preview_outreach_discover(db, client_id, days=days, min_citations=min_citations)
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     # Find high-citation non-brand domains
     result = await db.execute(
@@ -414,10 +424,18 @@ async def draft_pitch(
     client_id: UUID,
     target_id: UUID,
     body: DraftPitchBody,
+    dry_run: bool = False,
     user: AuthUser = Depends(require_roles(*OPS_ROLES)),
     db: AsyncSession = Depends(get_db),
-) -> OutreachMessageResponse:
+) -> OutreachMessageResponse | JSONResponse:
     """Draft a personalized pitch message for an outreach target and enqueue approval."""
+    if dry_run:
+        await has_client_access(client_id, user, db)
+        try:
+            preview = await preview_outreach_draft_pitch(db, client_id, target_id, pitch_type=body.pitch_type)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
     msg_create = OutreachMessageCreate(
         pitch_type=body.pitch_type,
         context=body.context,
@@ -506,11 +524,18 @@ async def send_outreach_message(
 async def dispatch_outreach_message(
     client_id: UUID,
     message_id: UUID,
+    dry_run: bool = False,
     user: AuthUser = Depends(require_roles(*OPS_ROLES)),
     db: AsyncSession = Depends(get_db),
-) -> dict[str, Any]:
+) -> Any:
     """Dispatch endpoint alias for frontend clients."""
     await has_client_access(client_id, user, db)
+    if dry_run:
+        try:
+            preview = await preview_outreach_dispatch(db, client_id, message_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     # Lookup target_id
     res = await db.execute(

@@ -17,6 +17,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from services.api.app.auth import (
     AuthUser,
@@ -27,6 +28,7 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_collection_run
 from services.api.app.schemas import EngineType
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +70,7 @@ async def _drain_queue() -> None:
 
 class RunNowRequest(BaseModel):
     prompt_id: UUID | None = None
+    mock: bool = False
 
 
 class ScheduledAnswer(BaseModel):
@@ -94,7 +97,8 @@ async def run_collection_now(
     background: BackgroundTasks,
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> RunNowResponse:
+    dry_run: bool = False,
+) -> RunNowResponse | JSONResponse:
     """Collect now: one prompt when ``prompt_id`` is given, else the website.
 
     Today's runs are never overwritten — when the day's k runs already exist,
@@ -103,6 +107,13 @@ async def run_collection_now(
     """
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    if dry_run:
+        try:
+            preview = await preview_collection_run(db, client_id, prompt_id=body.prompt_id, mock=body.mock)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
 
     if body.prompt_id is not None:
         prompt = (
@@ -122,6 +133,7 @@ async def run_collection_now(
         prompt_id=str(body.prompt_id) if body.prompt_id else None,
         trigger="manual",
         jitter_seconds=0.0,
+        use_mock=body.mock,
     )
     background.add_task(_drain_queue)
 
@@ -172,6 +184,7 @@ class CollectionHealthResponse(BaseModel):
     last_collection_at: str | None
     # True when runs are being served by the mock adapter (no provider keys).
     mock_mode: bool
+    configured_engines: list[str] = []
 
 
 @router.get("/collection/health", response_model=CollectionHealthResponse)
@@ -250,6 +263,7 @@ async def collection_health(
 
     from services.api.app.routes.websites import configured_engine_providers
 
+    configured = configured_engine_providers()
     return CollectionHealthResponse(
         client_id=client_id,
         days=days,
@@ -285,7 +299,8 @@ async def collection_health(
             for r in failure_rows
         ],
         last_collection_at=str(totals.last_at) if totals.last_at else None,
-        mock_mode=bool(not configured_engine_providers()),
+        mock_mode=bool(not configured),
+        configured_engines=configured,
     )
 
 
