@@ -511,17 +511,35 @@ _API_KEYS: dict[EngineType, tuple[str, type[_HttpAdapter], int, float]] = {
 }
 
 
-def get_adapter(engine: EngineType, redis: object | None = None) -> EngineAdapter:
+def configured_engines() -> list[str]:
+    """Return engine names whose provider API key is configured."""
+    return [
+        eng.value
+        for eng, (key_name, _cls, _cap, _rate) in _API_KEYS.items()
+        if getattr(settings, key_name, "")
+    ]
+
+
+def get_adapter(
+    engine: EngineType,
+    redis: object | None = None,
+    *,
+    force_mock: bool = False,
+) -> EngineAdapter:
     """Factory: real adapter when the provider's API key is configured.
 
     Without a key the behaviour is explicit, never silent:
-    - ``ALLOW_MOCK_ENGINES=true`` → :class:`MockEngineAdapter` (marked as mock),
+    - ``force_mock=True`` or ``ALLOW_MOCK_ENGINES=true`` → :class:`MockEngineAdapter` (marked as mock),
     - otherwise → :class:`EngineNotConfiguredError` telling the operator which
       key to add.
 
     ``redis`` may be an arq/redis client, an in-process queue stand-in, or None;
     only a real Redis client is used for the shared token bucket.
     """
+    if force_mock:
+        logger.info("engine_adapter_mock", engine=engine.value, reason="operator_simulated", key=None)
+        return MockEngineAdapter(engine)
+
     bucket_redis = redis if isinstance(redis, Redis) else None
     entry = _API_KEYS.get(engine)
 

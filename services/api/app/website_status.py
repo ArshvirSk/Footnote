@@ -27,13 +27,13 @@ LIFECYCLE_STATUSES = {"paused", "churned"}
 
 # key, label, why it matters, where to fix it (relative to /ops)
 SETUP_ITEMS: list[tuple[str, str, str, str]] = [
-    ("brand_profile", "Brand profile", "Voice, positioning and proof points used by every agent.", "/ops/websites/{id}#brand"),
-    ("competitors", "Competitors", "Rivals tracked in citation and mention analysis.", "/ops/websites/{id}#competitors"),
-    ("personas", "Personas", "Buyer personas that prompts are mapped to.", "/ops/websites/{id}#personas"),
-    ("prompts", f"{MIN_ACTIVE_PROMPTS}+ active prompts", "The tracked question set collected across engines.", "/ops/prompts"),
-    ("baseline", "Baseline collection", "First real collection run to measure visibility.", "/ops/prompts"),
-    ("site_audit", "Site audit", "Live crawl scored for answer-engine readiness.", "/ops/site-audit"),
-    ("publish_target", "Publish target", "Where approved content gets published.", "/ops/websites/{id}#publishing"),
+    ("brand_profile", "Brand profile", "Voice, positioning and proof points used by every agent.", "/ops/websites/{id}#step-brand"),
+    ("competitors", "Competitors", "Rivals tracked in citation and mention analysis.", "/ops/websites/{id}#step-competitors"),
+    ("personas", "Personas", "Buyer personas that prompts are mapped to.", "/ops/websites/{id}#step-personas"),
+    ("prompts", f"{MIN_ACTIVE_PROMPTS}+ active prompts", "The tracked question set collected across engines.", "/ops/visibility#prompts"),
+    ("baseline", "Baseline collection", "First real collection run to measure visibility.", "/ops/visibility#runs"),
+    ("site_audit", "Site audit", "Live crawl scored for answer-engine readiness.", "/ops/fix#crawl"),
+    ("publish_target", "Publish target", "Where approved content gets published.", "/ops/websites/{id}#step-publishing"),
 ]
 
 
