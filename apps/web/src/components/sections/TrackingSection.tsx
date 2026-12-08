@@ -9,8 +9,8 @@ import {
   type CompetitorMatrixResponse,
   type DailyMetric,
   type DomainCitationsResponse,
-} from "../../../../lib/api";
-import { formatDate, pct } from "../../../../lib/ui";
+} from "@/lib/api";
+import { formatDate, pct } from "@/lib/ui";
 
 const DAY_OPTIONS = [7, 14, 30];
 
@@ -321,8 +321,8 @@ export default function TrackingPage() {
     <div className="space-y-6">
       <div className="flex justify-between items-end flex-wrap gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Tracking</h1>
-          <p className="text-slate-600 mt-1">Daily visibility, citation sources and competitor presence — from collected answers only.</p>
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">Citations &amp; Competitors</h2>
+          <p className="text-slate-600 text-sm mt-0.5">Daily visibility, citation sources and competitor presence — from collected answers only.</p>
         </div>
         <div className="flex gap-2">
           {DAY_OPTIONS.map((d) => (
@@ -386,17 +386,17 @@ export default function TrackingPage() {
         )}
       </section>
 
-      <section className="bg-white border border-slate-200 rounded-xl shadow-sm p-5">
+      <section id="citations" className="bg-white border border-slate-200 rounded-xl shadow-sm p-5">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="font-medium text-slate-900">Citations by domain</h2>
+          <h3 className="font-medium text-slate-900">Citations by domain</h3>
           <span className="text-xs text-slate-400">taxonomy + share of all citations</span>
         </div>
         {domains ? <DomainList data={domains} /> : <div className="text-sm text-slate-400">Loading…</div>}
       </section>
 
-      <section className="bg-white border border-slate-200 rounded-xl shadow-sm p-5">
+      <section id="competitors" className="bg-white border border-slate-200 rounded-xl shadow-sm p-5">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="font-medium text-slate-900">Competitor matrix</h2>
+          <h3 className="font-medium text-slate-900">Competitor matrix</h3>
           <span className="text-xs text-slate-400">brand visible? which competitors appeared?</span>
         </div>
         {matrix ? <CompetitorMatrix matrix={matrix} /> : <div className="text-sm text-slate-400">Loading…</div>}

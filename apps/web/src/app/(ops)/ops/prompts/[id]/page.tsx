@@ -25,6 +25,8 @@ import {
   type PromptListItem,
 } from "../../../../../lib/api";
 import { formatDateTime, pct } from "../../../../../lib/ui";
+import ActionButton from "../../../../../components/ActionButton";
+import ActionReceipt, { type ReceiptData } from "../../../../../components/ActionReceipt";
 
 const STATUS_CLASS: Record<string, string> = {
   succeeded: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -233,7 +235,7 @@ export default function PromptDetailPage() {
   const [days, setDays] = useState(14);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [collecting, setCollecting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState("");
@@ -274,22 +276,35 @@ export default function PromptDetailPage() {
     await load(next, clientId ?? undefined);
   }
 
-  async function runNow() {
+  async function runNow(mock = false) {
     if (!clientId || !prompt) return;
     setCollecting(true);
     setError(null);
-    setNotice(null);
+    setReceipt(null);
     try {
-      const res = await collectionApi.runNow(clientId, prompt.id);
-      setNotice(
-        res.scheduled + res.already_scheduled === 0
-          ? "Nothing to schedule — the daily cap was reached."
-          : res.already_scheduled > 0 && res.scheduled === 0
-            ? `Today's ${res.already_scheduled} runs already exist; nothing new scheduled.`
-            : `Scheduled ${res.scheduled} run${res.scheduled === 1 ? "" : "s"} — collecting…`,
-      );
-      // The API drains the in-process queue in a background task after responding.
-      window.setTimeout(() => void load(days, clientId ?? undefined), 1500);
+      const res = await collectionApi.runNow(clientId, prompt.id, mock);
+      const enginesUsed = Array.from(new Set(res.answers.map((a) => a.engine)));
+      setReceipt({
+        title: mock ? "Simulated Prompt Run Dispatched (-mock)" : "Live Prompt Run Dispatched",
+        summary:
+          res.scheduled + res.already_scheduled === 0
+            ? "Nothing scheduled — daily call cap reached."
+            : res.already_scheduled > 0 && res.scheduled === 0
+              ? `Today's ${res.already_scheduled} run(s) already scheduled.`
+              : `Queued ${res.scheduled} run(s) (${enginesUsed.join(", ") || "configured engines"}). Auto-refreshing answers…`,
+        tone: res.scheduled > 0 ? (mock ? "info" : "success") : "partial",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Mode", value: mock ? "Simulated (-mock)" : "Live API" },
+          { label: "Scheduled", value: String(res.scheduled) },
+          { label: "Existing", value: String(res.already_scheduled) },
+          { label: "Skipped Cap", value: String(res.skipped_cap) },
+        ],
+        itemsTitle: res.answers.length > 0 ? "Scheduled jobs" : undefined,
+        items: res.answers.map((a) => `${a.engine} run #${a.run_index} (${a.answer_id.slice(0, 8)})`),
+      });
+      window.setTimeout(() => void load(days, clientId ?? undefined), 2000);
+      window.setTimeout(() => void load(days, clientId ?? undefined), 5000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Run now failed");
     } finally {
@@ -310,9 +325,25 @@ export default function PromptDetailPage() {
 
   async function toggleActive() {
     if (!clientId || !prompt) return;
+    const targetActive = !prompt.is_active;
     try {
-      await promptsApi.update(clientId, prompt.id, { is_active: !prompt.is_active });
+      await promptsApi.update(clientId, prompt.id, { is_active: targetActive });
       await load(days, clientId);
+      setReceipt({
+        clientId,
+        kind: "MARK",
+        title: targetActive ? "Prompt Reactivated" : "Prompt Soft-Retired",
+        summary: `Prompt "${prompt.text.slice(0, 70)}" is now ${targetActive ? "Active" : "Retired"}.`,
+        tone: "info",
+        changes: [{ label: "Status", before: prompt.is_active ? "Active" : "Retired", after: targetActive ? "Active" : "Retired" }],
+        undo: {
+          label: targetActive ? "Undo (Retire)" : "Undo (Reactivate)",
+          onUndo: async () => {
+            await promptsApi.update(clientId, prompt.id, { is_active: prompt.is_active });
+            await load(days, clientId);
+          },
+        },
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed");
     }
@@ -323,8 +354,8 @@ export default function PromptDetailPage() {
     return (
       <div className="space-y-4">
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>
-        <Link href="/ops/prompts" className="text-sm text-blue-600 hover:underline">
-          Back to prompts
+        <Link href="/ops/visibility#prompts" className="text-sm text-blue-600 hover:underline">
+          Back to Visibility
         </Link>
       </div>
     );
@@ -340,9 +371,14 @@ export default function PromptDetailPage() {
 
   return (
     <div className="space-y-6">
-      <Link href="/ops/prompts" className="inline-flex items-center text-sm text-slate-500 hover:text-slate-700">
-        <ArrowLeft className="w-4 h-4 mr-1" /> All prompts
-      </Link>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <Link href="/ops/visibility#prompts" className="inline-flex items-center text-sm text-slate-500 hover:text-slate-700">
+          <ArrowLeft className="w-4 h-4 mr-1" /> Visibility &amp; Prompts
+        </Link>
+        <Link href="/methodology" title="How answer runs & visibility are measured" className="text-xs text-slate-500 hover:text-slate-800">
+          Methodology (?)
+        </Link>
+      </div>
 
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="max-w-3xl">
@@ -391,14 +427,29 @@ export default function PromptDetailPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => void runNow()}
-            disabled={collecting || !prompt.is_active}
-            className="flex items-center px-3 py-2 bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition text-sm font-medium disabled:opacity-60"
-          >
-            <Play className="w-4 h-4 mr-1.5" />
-            {collecting ? "Scheduling…" : "Run now"}
-          </button>
+          <ActionButton
+            label="Simulate Prompt Run"
+            kind="DO"
+            variant="soft"
+            size="xs"
+            busy={collecting}
+            disabled={!prompt.is_active}
+            whatThisDoes="Runs a simulated (-mock) collection check on this single prompt ($0 cost)."
+            onPreview={clientId ? () => collectionApi.previewRunNow(clientId, prompt.id, true) : undefined}
+            onRun={() => runNow(true)}
+          />
+          <ActionButton
+            label={collecting ? "Scheduling…" : "Run Prompt Live"}
+            kind="DO"
+            variant="primary"
+            size="xs"
+            busy={collecting}
+            disabled={!prompt.is_active}
+            icon={<Play className="w-3.5 h-3.5" />}
+            whatThisDoes="Queues live runs for this single prompt across its configured engines."
+            onPreview={clientId ? () => collectionApi.previewRunNow(clientId, prompt.id, false) : undefined}
+            onRun={() => runNow(false)}
+          />
           <button
             onClick={() => {
               setEditing((v) => !v);
@@ -429,7 +480,7 @@ export default function PromptDetailPage() {
       {error && (
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>
       )}
-      {notice && <div className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">{notice}</div>}
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
