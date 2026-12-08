@@ -187,7 +187,7 @@ export default function ActionPreview({
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                   <div className="text-[10px] uppercase text-slate-400 font-semibold flex items-center gap-1">
-                    <Coins className="w-3 h-3" /> Est. Cost
+                    <Coins className="w-3 h-3" /> Cost (estimate)
                   </div>
                   <div className="font-mono font-semibold text-slate-900 mt-0.5">
                     ${preview.estimated_cost_usd.toFixed(3)}

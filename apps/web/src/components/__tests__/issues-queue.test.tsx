@@ -24,8 +24,8 @@ describe("Milestone 2 Unified IssuesQueue", () => {
   it("renders DO Fix now, DRAFT dev fix without 'Fix now', plain unfixable notice, and reason-gated Mark", async () => {
     vi.mocked(fixApi.issues).mockResolvedValue({
       client_id: "c1",
-      total: 3,
-      unresolved: 3,
+      total: 4,
+      unresolved: 4,
       issues: [
         {
           issue_key: "audit_finding:f1",
@@ -77,7 +77,7 @@ describe("Milestone 2 Unified IssuesQueue", () => {
           owner: "agency_ops",
           owner_label: "Agency Ops",
           remediation_mode: "do",
-          action_label: "Fix now",
+          action_label: "Create brief for this gap",
           cannot_fix_reason: null,
           verify_supported: true,
           verification_result: null,
@@ -88,6 +88,37 @@ describe("Milestone 2 Unified IssuesQueue", () => {
           manual_override_reason: null,
           proof_runs: [],
           target_href: "/ops/visibility#gaps",
+        },
+        {
+          issue_key: "failed_run:p1:chatgpt",
+          source_type: "failed_run",
+          source_id: "p1:chatgpt",
+          audit_id: null,
+          prompt_id: "p1",
+          content_item_id: null,
+          impact_score: 78,
+          severity: "high",
+          category: "collection",
+          rule_or_type: "failed_collection",
+          status: "open",
+          what_wrong: "Failed chatgpt collection run",
+          why_matters: "Excluded from visibility calculations until collected.",
+          evidence: ["Engine: chatgpt"],
+          url: null,
+          owner: "platform",
+          owner_label: "Platform (Footnote)",
+          remediation_mode: "do",
+          action_label: "Fix now",
+          cannot_fix_reason: null,
+          verify_supported: true,
+          verification_result: null,
+          verification_detail: null,
+          verified_at: null,
+          ignore_reason: null,
+          manual_override: false,
+          manual_override_reason: null,
+          proof_runs: [],
+          target_href: "/ops/prompts/p1",
         },
         {
           issue_key: "integration:gsc",
@@ -130,9 +161,10 @@ describe("Milestone 2 Unified IssuesQueue", () => {
     });
 
     expect(screen.getByText("Generate fix for client developer")).toBeInTheDocument();
+    expect(screen.getByText("Create brief for this gap")).toBeInTheDocument();
     expect(screen.getByText("Fix now")).toBeInTheDocument();
     expect(screen.getByText("Requires manual Google OAuth authorization.")).toBeInTheDocument();
-    expect(screen.getAllByText("Verify this fix")).toHaveLength(2);
+    expect(screen.getAllByText("Verify this fix")).toHaveLength(3);
 
     // Clicking "Mark as ignored" prompts for required reason before Save enables
     fireEvent.click(screen.getByRole("button", { name: "Mark as ignored" }));

@@ -14,7 +14,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { getSelectedClientId, type ActionKind } from "../lib/api";
+import { getSelectedClientId, getToken, type ActionKind } from "../lib/api";
 
 export function makeReceiptId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -78,16 +78,36 @@ export interface PersistedReceiptEntry {
 }
 
 const STORAGE_PREFIX = "footnote_receipt:";
-const HISTORY_KEY = "footnote_receipt_history_v1";
+const HISTORY_KEY_PREFIX = "footnote_receipt_history_v2:";
 export const RECEIPT_RECORDED_EVENT = "footnote:receipt-recorded";
+
+function getUserScopeKey(): string {
+  const token = getToken();
+  if (!token) return "anon";
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return "anon";
+    const json = atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"));
+    const payload = JSON.parse(json) as { sub?: string; email?: string };
+    return (payload.sub || payload.email || "anon").replace(/[^a-zA-Z0-9_-]/g, "_");
+  } catch {
+    return "anon";
+  }
+}
+
+function historyStorageKey(clientId?: string | null): string {
+  const cid = (clientId || "global").replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `${HISTORY_KEY_PREFIX}${getUserScopeKey()}:${cid}`;
+}
 
 export function recordReceiptHistory(receipt: ReceiptData, explicitClientId?: string | null): void {
   if (typeof window === "undefined") return;
   try {
     const cid = explicitClientId ?? receipt.clientId ?? getSelectedClientId() ?? "global";
+    const key = historyStorageKey(cid);
     const ts = receipt.timestamp ?? new Date().toLocaleTimeString();
     const id = receipt.id ?? `${cid}:${receipt.title}:${ts}`;
-    const raw = window.localStorage.getItem(HISTORY_KEY);
+    const raw = window.localStorage.getItem(key);
     const existing: PersistedReceiptEntry[] = raw ? (JSON.parse(raw) as PersistedReceiptEntry[]) : [];
     const dedupeKey = `${cid}|${receipt.title}|${receipt.summary}|${ts}`;
     if (existing.some((e) => `${e.clientId}|${e.title}|${e.summary}|${e.timestamp}` === dedupeKey)) {
@@ -108,7 +128,7 @@ export function recordReceiptHistory(receipt: ReceiptData, explicitClientId?: st
       primaryLink: receipt.primaryLink,
     };
     const next = [entry, ...existing].slice(0, 60);
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    window.localStorage.setItem(key, JSON.stringify(next));
     window.dispatchEvent(new CustomEvent(RECEIPT_RECORDED_EVENT, { detail: entry }));
   } catch {
     // ignore storage quota errors
@@ -118,10 +138,10 @@ export function recordReceiptHistory(receipt: ReceiptData, explicitClientId?: st
 export function getReceiptHistory(clientId?: string | null): PersistedReceiptEntry[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(HISTORY_KEY);
+    const cid = clientId ?? getSelectedClientId() ?? "global";
+    const raw = window.localStorage.getItem(historyStorageKey(cid));
     const all: PersistedReceiptEntry[] = raw ? (JSON.parse(raw) as PersistedReceiptEntry[]) : [];
-    if (!clientId) return all;
-    return all.filter((e) => e.clientId === clientId || e.clientId === "global");
+    return all;
   } catch {
     return [];
   }

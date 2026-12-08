@@ -1,13 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   TrendingUp,
   FileCheck,
   Target,
   ArrowUpRight,
-  DollarSign,
   Calendar,
   RefreshCw,
   ExternalLink,
@@ -19,10 +18,8 @@ import {
   Search,
   Share2,
   Compass,
-  MousePointer,
-  CheckCircle2,
-  BarChart3,
   Info,
+  Link2,
 } from "lucide-react";
 import {
   Area,
@@ -82,11 +79,11 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [mounted, setMounted] = useState<boolean>(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
 
   const loadData = useCallback(
     async (cid: string, selectedDays: number) => {
@@ -111,8 +108,8 @@ export default function AnalyticsPage() {
         setSearchTimeseries(searchTs);
         setAiReferrals(aiRefs);
         setSearchQueries(topQ);
-      } catch (err: any) {
-        setError(err?.message || "Failed to load live analytics data");
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to load live analytics data");
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -148,8 +145,8 @@ export default function AnalyticsPage() {
           "Tracked AI prompts and LLM answers were not modified.",
         ],
       });
-    } catch (err: any) {
-      setError(err?.message || "Failed to synchronize search data");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to synchronize search data");
     } finally {
       setSyncingSearch(false);
     }
@@ -175,14 +172,14 @@ export default function AnalyticsPage() {
       const found = list.find((c) => c.id === resolvedId) || null;
       setClient(found);
       await loadData(resolvedId, days);
-    } catch (err: any) {
-      setError(err?.message || "Failed to initialize active website");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to initialize active website");
       setLoading(false);
     }
   }, [days, loadData]);
 
   useEffect(() => {
-    void initClient();
+    void Promise.resolve().then(() => initClient());
 
     const handleClientChange = () => {
       const stored = getSelectedClientId();
@@ -348,19 +345,19 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        {/* Card 5: Estimated Referral Value */}
+        {/* Card 5: Measured Brand Citations */}
         <div className="bg-emerald-50/70 p-5 rounded-xl border border-emerald-200/80 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center text-xs font-semibold uppercase tracking-wider text-emerald-700 mb-2">
-              <DollarSign className="w-4 h-4 mr-1 text-emerald-700" /> Est. Organic Value
+              <Link2 className="w-4 h-4 mr-1 text-emerald-700" /> Brand Citations
             </div>
             <div className="text-3xl font-bold text-emerald-950">
-              ${(overview?.estimated_referral_value ?? 0).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+              {(overview?.brand_citations ?? 0).toLocaleString()}
             </div>
           </div>
           <div className="text-xs text-emerald-700 font-medium mt-3 pt-2 border-t border-emerald-200/60 flex items-center">
             <TrendingUp className="w-3.5 h-3.5 mr-1" />
-            <span>AI Citation Referral Est.</span>
+            <span>Measured brand URL citations</span>
           </div>
         </div>
       </div>
@@ -479,7 +476,7 @@ export default function AnalyticsPage() {
                       color: "#fff",
                       fontSize: "12px",
                     }}
-                    formatter={(val: any) => [`${Number(val).toFixed(1)}%`, "Citation Share"]}
+                    formatter={(val) => [`${Number(val ?? 0).toFixed(1)}%`, "Citation Share"]}
                     labelStyle={{ color: "#94a3b8" }}
                   />
                   <Line
@@ -633,7 +630,7 @@ export default function AnalyticsPage() {
                     <td className="px-6 py-4">
                       {gap.proof_citations && gap.proof_citations.length > 0 ? (
                         <div className="flex flex-wrap gap-1.5">
-                          {gap.proof_citations.slice(0, 3).map((proof: any, idx: number) => (
+                          {gap.proof_citations.slice(0, 3).map((proof: { engine?: string; rank?: number }, idx: number) => (
                             <span
                               key={idx}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"
@@ -733,11 +730,19 @@ export default function AnalyticsPage() {
           </div>
 
           <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200/60">
-            <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">Estimated Value</span>
+            <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">
+              {searchSummary?.is_synthetic ? "Synthetic / Demo Est." : "Conversions"}
+            </span>
             <div className="text-2xl font-black text-emerald-900 mt-1">
-              ${searchSummary ? searchSummary.estimated_referral_value_usd.toLocaleString() : "0"}
+              {searchSummary
+                ? searchSummary.is_synthetic
+                  ? `$${searchSummary.estimated_referral_value_usd.toLocaleString()}`
+                  : searchSummary.ai_conversions.toLocaleString()
+                : "0"}
             </div>
-            <span className="text-[11px] text-emerald-600 font-medium">Attributed Pipeline</span>
+            <span className="text-[11px] text-emerald-600 font-medium">
+              {searchSummary?.is_synthetic ? "Synthetic/Demo Only" : "Measured GA4 Conversions"}
+            </span>
           </div>
         </div>
 

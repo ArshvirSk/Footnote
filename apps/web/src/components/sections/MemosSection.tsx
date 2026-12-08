@@ -67,8 +67,8 @@ export default function MemosPage() {
         } else {
           setSelectedMemo(null);
         }
-      } catch (err: any) {
-        setError(err?.message || "Failed to load executive memos");
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to load executive memos");
       } finally {
         setLoading(false);
       }
@@ -94,14 +94,14 @@ export default function MemosPage() {
       setClientId(resolvedId);
       setClient(list.find((c) => c.id === resolvedId) || null);
       await loadMemos(resolvedId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to resolve website");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to resolve website");
       setLoading(false);
     }
   }, [loadMemos]);
 
   useEffect(() => {
-    void initClient();
+    void Promise.resolve().then(() => initClient());
 
     const handleClientChange = () => {
       const stored = getSelectedClientId();
@@ -137,8 +137,8 @@ export default function MemosPage() {
           { label: "Window", value: "30 days" },
         ],
       });
-    } catch (err: any) {
-      setError(err?.message || "Failed to generate memo");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to generate memo");
     } finally {
       setGenerating(false);
     }
@@ -163,8 +163,8 @@ export default function MemosPage() {
           { label: "New Status", value: res.status },
         ],
       });
-    } catch (err: any) {
-      setError(err?.message || "Approval failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Approval failed");
     } finally {
       setActionLoading(null);
     }
@@ -191,8 +191,8 @@ export default function MemosPage() {
           { label: "Status", value: res.status },
         ],
       });
-    } catch (err: any) {
-      setError(err?.message || "Action failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Action failed");
     } finally {
       setActionLoading(null);
     }
@@ -218,8 +218,8 @@ export default function MemosPage() {
         ],
         primaryLink: { label: "View Client Portal", href: "/portal" },
       });
-    } catch (err: any) {
-      setError(err?.message || "Publish failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Publish failed");
     } finally {
       setActionLoading(null);
     }
@@ -247,8 +247,8 @@ export default function MemosPage() {
         summary: `Downloaded ${filename} (${exported.markdown.length} characters).`,
         tone: "success",
       });
-    } catch (err: any) {
-      setError(err?.message || "Export failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Export failed");
     }
   };
 

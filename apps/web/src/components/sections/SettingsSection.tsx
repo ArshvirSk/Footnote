@@ -148,15 +148,15 @@ export default function AdminPage() {
       setDaemonStatus(daemon);
       setTableCounts(tables);
       void tab;
-    } catch (err: any) {
-      setError(err?.message || "Failed to load settings module data");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load settings module data");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadDataForTab();
+    void Promise.resolve().then(() => loadDataForTab());
   }, []);
 
   // Handle User Invitation
@@ -187,8 +187,8 @@ export default function AdminPage() {
       setInviteEmail("");
       setInviteClientIds([]);
       await loadDataForTab("users");
-    } catch (err: any) {
-      setError(err?.message || "Failed to create user");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to create user");
     } finally {
       setInviteSubmitting(false);
     }
@@ -211,8 +211,8 @@ export default function AdminPage() {
         ],
       });
       await loadDataForTab("users");
-    } catch (err: any) {
-      setError(err?.message || "Failed to delete user");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete user");
     }
   };
 
@@ -265,8 +265,8 @@ export default function AdminPage() {
       });
       setSelectedClientForCaps(null);
       await loadDataForTab("caps");
-    } catch (err: any) {
-      setError(err?.message || "Failed to update safety caps");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to update safety caps");
     } finally {
       setCapSubmitting(false);
     }
@@ -288,8 +288,8 @@ export default function AdminPage() {
           { label: "Records", value: String(res.count) },
         ],
       });
-    } catch (err: any) {
-      setError(err?.message || "Failed to dispatch re-parse");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to dispatch re-parse");
     } finally {
       setReparsing(false);
     }
@@ -320,8 +320,8 @@ export default function AdminPage() {
             : undefined,
       });
       await loadDataForTab("engines");
-    } catch (err: any) {
-      setError(err?.message || "Failed to scan model releases");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to scan model releases");
     } finally {
       setCheckingModels(false);
     }
@@ -350,8 +350,8 @@ export default function AdminPage() {
         ],
       });
       await loadDataForTab("engines");
-    } catch (err: any) {
-      setError(err?.message || "Failed to re-baseline prompts");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to re-baseline prompts");
     } finally {
       setRebaselining(false);
     }
@@ -380,8 +380,8 @@ export default function AdminPage() {
         })),
       });
       await loadDataForTab("engines");
-    } catch (err: any) {
-      setError(err?.message || "Failed to run background daemon cycle");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to run background daemon cycle");
     } finally {
       setTriggeringDaemon(false);
     }
@@ -414,8 +414,8 @@ export default function AdminPage() {
         ],
       });
       await loadDataForTab("engines");
-    } catch (err: any) {
-      setError(err?.message || "Failed to prune database records");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to prune database records");
     } finally {
       setPruningData(false);
     }

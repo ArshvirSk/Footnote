@@ -4,9 +4,7 @@ import { useEffect, useState } from "react";
 import {
   AlertCircle,
   Check,
-  CheckCircle2,
   Clock,
-  ExternalLink,
   FileText,
   Loader2,
   Lock,
@@ -46,8 +44,8 @@ export default function ClientApprovalsPage() {
       setError(null);
       const data = await portalApi.listApprovals(cid);
       setItems(data);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load approval items");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load approval items");
     } finally {
       setLoading(false);
     }
@@ -102,8 +100,8 @@ export default function ClientApprovalsPage() {
       setSelectedItem(null);
       setComment("");
       await loadApprovals(clientId || undefined);
-    } catch (err: any) {
-      setError(err?.message || "Failed to submit approval decision");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to submit approval decision");
     } finally {
       setActionLoading(null);
     }

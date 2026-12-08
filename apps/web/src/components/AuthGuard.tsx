@@ -22,6 +22,11 @@ export default function AuthGuard({ children, allowedRoles }: AuthGuardProps) {
 
   useEffect(() => {
     let active = true;
+    let unloading = false;
+    const handleBeforeUnload = () => {
+      unloading = true;
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
 
     async function verify() {
       const token = getToken();
@@ -33,7 +38,7 @@ export default function AuthGuard({ children, allowedRoles }: AuthGuardProps) {
 
       try {
         const user = await me();
-        if (!active) return;
+        if (!active || unloading) return;
 
         if (allowedRoles && (!user.role || !allowedRoles.includes(user.role))) {
           if (user.role === "client_viewer") {
@@ -46,7 +51,7 @@ export default function AuthGuard({ children, allowedRoles }: AuthGuardProps) {
         }
         setAuthorizedUser(user);
       } catch {
-        if (!active) return;
+        if (!active || unloading) return;
         clearToken();
         const next = pathname && pathname.startsWith("/") ? `?next=${encodeURIComponent(pathname)}` : "";
         router.replace(`/login${next}`);
@@ -56,6 +61,7 @@ export default function AuthGuard({ children, allowedRoles }: AuthGuardProps) {
     void verify();
     return () => {
       active = false;
+      window.removeEventListener("beforeunload", handleBeforeUnload);
     };
   }, [allowedRoles, pathname, router]);
 

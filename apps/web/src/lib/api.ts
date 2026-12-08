@@ -46,6 +46,7 @@ export interface ActionPreviewPayload {
   counts: Record<string, number | string>;
   estimated_api_calls: number;
   estimated_cost_usd: number;
+  cost_is_estimate?: boolean;
   estimated_seconds: number;
   publishes_externally: boolean;
   publish_target_detail?: string | null;
@@ -558,7 +559,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
-  const response = await fetch(`${API_BASE}/api/v1${path}`, { ...init, headers });
+  const response = await fetch(`${API_BASE}/api/v1${path}`, {
+    cache: "no-store",
+    ...init,
+    headers,
+  });
 
   if (response.status === 401 && typeof window !== "undefined") {
     clearToken();
@@ -975,6 +980,7 @@ export interface ContentVersion extends ContentVersionSummary {
     verified_by_id?: string;
     verified_at?: string;
     verification_note?: string;
+    source_used?: string;
   }>;
   approval_id?: string | null;
   approval_comment?: string | null;
@@ -1117,7 +1123,7 @@ export const contentApi = {
     itemId: string,
     versionId: string,
     claimIndex: number,
-    body: { decision: "verify" | "waive"; note: string }
+    body: { decision: "verify" | "waive"; note: string; source_used?: string }
   ) =>
     api.post<{
       status: string;
@@ -1129,6 +1135,7 @@ export const contentApi = {
       verified_by: string;
       verified_at: string;
       verification_note: string;
+      source_used?: string;
       unverified_remaining: number;
       claim: any;
       claims: any[];
@@ -1226,6 +1233,7 @@ export interface KPIOverview {
   published_content: number;
   won_gaps: number;
   ai_mentions: number;
+  brand_citations?: number;
   citation_share_pct: number;
   estimated_referral_value: number;
   days: number;

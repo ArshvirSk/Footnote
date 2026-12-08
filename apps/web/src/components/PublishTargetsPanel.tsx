@@ -95,7 +95,7 @@ export default function PublishTargetsPanel({ clientId }: Props) {
     setCreating(true);
     setError(null);
 
-    let config: Record<string, any> = {};
+    let config: Record<string, unknown> = {};
     if (kind === "wordpress") {
       config = {
         endpoint: wpEndpoint.trim(),

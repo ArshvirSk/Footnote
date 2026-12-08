@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, use } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -9,13 +9,9 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
-  Eye,
-  FileCode,
-  FileText,
   GitCompare,
   Globe,
   HelpCircle,
-  History,
   Layers,
   Loader2,
   MessageSquare,
@@ -24,14 +20,11 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   X,
-  Zap,
 } from "lucide-react";
 import {
   contentApi,
   ContentItem,
-  ContentVersion,
   getDefaultClientId,
   publishingApi,
   PublishTarget,
@@ -82,6 +75,7 @@ export default function ContentWorkspacePage({
     sourceText: string;
   } | null>(null);
   const [claimNote, setClaimNote] = useState("");
+  const [claimSourceUsed, setClaimSourceUsed] = useState("");
 
   // Publishing state
   const [publications, setPublications] = useState<PublicationRecord[]>([]);
@@ -91,7 +85,7 @@ export default function ContentWorkspacePage({
   const [postStatus, setPostStatus] = useState<"publish" | "draft">("publish");
   const [loadingTargets, setLoadingTargets] = useState(false);
 
-  const loadItem = async (cid: string) => {
+  const loadItem = useCallback(async (cid: string) => {
     try {
       setLoading(true);
       setError(null);
@@ -109,12 +103,12 @@ export default function ContentWorkspacePage({
         setDiffV1(data.versions[1].version_no);
         setDiffV2(data.versions[0].version_no);
       }
-    } catch (err: any) {
-      setError(err?.message || "Failed to load content workspace");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load content workspace");
     } finally {
       setLoading(false);
     }
-  };
+  }, [itemId]);
 
   useEffect(() => {
     getDefaultClientId()
@@ -122,11 +116,23 @@ export default function ContentWorkspacePage({
         setClientId(cid);
         return loadItem(cid);
       })
-      .catch((err) => {
-        setError(err.message || "Failed to resolve active client");
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Failed to resolve active client");
         setLoading(false);
       });
-  }, [itemId]);
+  }, [itemId, loadItem]);
+
+  const hasRunningPublication = publications.some(
+    (p) => p.status === "running" || p.status === "queued"
+  );
+
+  useEffect(() => {
+    if (!clientId || !hasRunningPublication) return;
+    const timer = setInterval(() => {
+      void loadItem(clientId);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [clientId, hasRunningPublication, loadItem]);
 
   const handleSaveRevision = async () => {
     if (!clientId) return;
@@ -151,8 +157,8 @@ export default function ContentWorkspacePage({
         ],
       });
       await loadItem(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to save revision");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to save revision");
     } finally {
       setActionLoading(null);
     }
@@ -171,9 +177,22 @@ export default function ContentWorkspacePage({
       const res = await contentApi.verifyClaim(clientId, itemId, currentVer.id, claimModal.index, {
         decision: claimModal.decision,
         note: trimmed,
+        source_used: claimSourceUsed.trim() || undefined,
       });
+      setItem((prev) =>
+        prev && prev.current_version
+          ? {
+              ...prev,
+              current_version: {
+                ...prev.current_version,
+                claims: res.claims,
+              },
+            }
+          : prev
+      );
       setClaimModal(null);
       setClaimNote("");
+      setClaimSourceUsed("");
       setReceipt({
         clientId,
         kind: res.new_status === "verified" ? "DO" : "MARK",
@@ -192,6 +211,7 @@ export default function ContentWorkspacePage({
         ],
         metrics: [
           { label: "Verified By", value: res.verified_by },
+          { label: "Source Used", value: res.source_used || claimModal.sourceText },
           { label: "Remaining Unverified", value: String(res.unverified_remaining) },
           { label: "Note", value: res.verification_note },
         ],
@@ -210,8 +230,8 @@ export default function ContentWorkspacePage({
       setDiffLoading(true);
       const res = await contentApi.diffVersions(clientId, itemId, diffV1, diffV2);
       setDiffData(res);
-    } catch (err: any) {
-      setError(err?.message || "Failed to compute version diff");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to compute version diff");
     } finally {
       setDiffLoading(false);
     }
@@ -227,6 +247,20 @@ export default function ContentWorkspacePage({
         approvalAction,
         approvalComment || undefined
       );
+      setItem((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: res.new_status === "approved" ? "approved" : "in_review",
+              current_version: prev.current_version
+                ? {
+                    ...prev.current_version,
+                    approval_status: res.new_status,
+                  }
+                : prev.current_version,
+            }
+          : prev
+      );
       setShowApprovalModal(false);
       setApprovalComment("");
       setReceipt({
@@ -238,8 +272,8 @@ export default function ContentWorkspacePage({
         changes: [{ label: "Item Status", before: item.status, after: res.new_status }],
       });
       await loadItem(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to decide approval");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to decide approval");
     } finally {
       setActionLoading(null);
     }
@@ -254,8 +288,8 @@ export default function ContentWorkspacePage({
       const defaultT = targets.find((t) => t.is_default) || targets[0];
       if (defaultT) setSelectedTargetId(defaultT.id);
       setShowPublishModal(true);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load publishing targets");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load publishing targets");
     } finally {
       setLoadingTargets(false);
     }
@@ -284,8 +318,8 @@ export default function ContentWorkspacePage({
         ],
       });
       await loadItem(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Publish blocked: Ensure version approval gate is signed off.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Publish blocked: Ensure version approval gate is signed off.");
     } finally {
       setActionLoading(null);
     }
@@ -704,6 +738,11 @@ export default function ContentWorkspacePage({
                           {claim.verified_by || "Operator"}
                           {claim.verified_at ? ` · ${new Date(claim.verified_at).toLocaleString()}` : ""}
                         </div>
+                        {claim.source_used && (
+                          <div className="text-slate-600">
+                            <span className="font-semibold text-slate-700">Source used:</span> {claim.source_used}
+                          </div>
+                        )}
                         {claim.verification_note && (
                           <div className="text-slate-600">
                             <span className="font-semibold text-slate-700">Note:</span> {claim.verification_note}
@@ -714,20 +753,35 @@ export default function ContentWorkspacePage({
                   </div>
 
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
-                    <span className="truncate max-w-[180px]">
-                      Source: <strong>{claim.source || "Client proof points"}</strong>
+                    <span className="truncate max-w-[200px] inline-flex items-center gap-1">
+                      <span>Source:</span>
+                      {String(claim.source || "").startsWith("http") ? (
+                        <a
+                          href={String(claim.source)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-semibold text-sky-700 hover:underline inline-flex items-center gap-0.5 truncate"
+                        >
+                          <span className="truncate">{claim.source}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      ) : (
+                        <strong>{claim.source || "Client proof points"}</strong>
+                      )}
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
+                          const src = String(claim.source_used || claim.source || "Client proof points");
                           setClaimModal({
                             index: idx,
                             decision: "verify",
                             claimText: String(claim.text || claim.claim || ""),
-                            sourceText: String(claim.source || "Client proof points"),
+                            sourceText: src,
                           });
-                          setClaimNote(String(claim.verification_note || `Verified against ${claim.source || "client proof points"}`));
+                          setClaimSourceUsed(src);
+                          setClaimNote(String(claim.verification_note || `Verified against ${src}`));
                         }}
                         className="text-xs text-emerald-700 font-semibold hover:underline flex items-center gap-1"
                       >
@@ -737,12 +791,14 @@ export default function ContentWorkspacePage({
                         <button
                           type="button"
                           onClick={() => {
+                            const src = String(claim.source_used || claim.source || "Client proof points");
                             setClaimModal({
                               index: idx,
                               decision: "waive",
                               claimText: String(claim.text || claim.claim || ""),
-                              sourceText: String(claim.source || "Client proof points"),
+                              sourceText: src,
                             });
+                            setClaimSourceUsed(src);
                             setClaimNote(String(claim.verification_note || ""));
                           }}
                           className="text-xs text-slate-600 font-medium hover:underline"
@@ -866,7 +922,7 @@ export default function ContentWorkspacePage({
             </h3>
             {item?.brief?.angle && (
               <p className="text-sm text-slate-600 mt-1 italic">
-                "{item.brief.angle}"
+                &ldquo;{item.brief.angle}&rdquo;
               </p>
             )}
           </div>
@@ -877,7 +933,7 @@ export default function ContentWorkspacePage({
               Strategic Outline
             </h4>
             <div className="space-y-3">
-              {item?.brief?.outline?.map((section: any, idx: number) => (
+              {item?.brief?.outline?.map((section: { heading?: string; points?: string[] }, idx: number) => (
                 <div key={idx} className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
                   <h5 className="font-semibold text-slate-800 text-sm mb-1.5">
                     {section.heading || `Section ${idx + 1}`}
@@ -1172,7 +1228,34 @@ export default function ContentWorkspacePage({
             <div className="p-6 space-y-4">
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 space-y-1">
                 <div className="font-semibold text-slate-900">&ldquo;{claimModal.claimText}&rdquo;</div>
-                <div className="text-slate-500">Source: {claimModal.sourceText}</div>
+                <div className="text-slate-500 flex items-center gap-1 flex-wrap">
+                  <span>Source:</span>
+                  {claimModal.sourceText.startsWith("http") ? (
+                    <a
+                      href={claimModal.sourceText}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-sky-700 underline inline-flex items-center gap-0.5"
+                    >
+                      {claimModal.sourceText}
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <span>{claimModal.sourceText}</span>
+                  )}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Source URL / Proof Point Checked
+                </label>
+                <input
+                  type="text"
+                  value={claimSourceUsed}
+                  onChange={(e) => setClaimSourceUsed(e.target.value)}
+                  placeholder="https://... or proof point name"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">

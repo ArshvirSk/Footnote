@@ -238,11 +238,17 @@ export default function PortalOverview() {
               <span className="text-[11px] text-purple-600 font-medium">{searchSummary.ai_session_share_pct}% of total traffic</span>
             </div>
             <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/60">
-              <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">Attributed Value</span>
+              <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">
+                {searchSummary.is_synthetic ? "Synthetic / Demo Value" : "AI Conversions"}
+              </span>
               <div className="text-2xl font-black text-emerald-900 mt-1">
-                ${searchSummary.estimated_referral_value_usd.toLocaleString()}
+                {searchSummary.is_synthetic
+                  ? `$${searchSummary.estimated_referral_value_usd.toLocaleString()}`
+                  : searchSummary.ai_conversions.toLocaleString()}
               </div>
-              <span className="text-[11px] text-emerald-600 font-medium">Estimated Pipeline</span>
+              <span className="text-[11px] text-emerald-600 font-medium">
+                {searchSummary.is_synthetic ? "Synthetic/Demo Estimate" : "Measured GA4 Conversions"}
+              </span>
             </div>
           </div>
           <p className="text-[11px] text-slate-400 italic mt-3">

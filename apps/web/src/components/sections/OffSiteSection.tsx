@@ -75,8 +75,8 @@ export default function OffSitePage() {
         status: statusFilter || undefined,
       });
       setTasks(data);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load third-party tasks");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load third-party tasks");
     }
   }, [platformFilter, statusFilter]);
 
@@ -84,8 +84,8 @@ export default function OffSitePage() {
     try {
       const data = await outreachApi.listTargets(cid);
       setTargets(data);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load outreach targets");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load outreach targets");
     }
   }, []);
 
@@ -117,14 +117,14 @@ export default function OffSitePage() {
       setClientId(resolvedId);
       setClient(list.find((c) => c.id === resolvedId) || null);
       await loadAll(resolvedId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load websites");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load websites");
       setLoading(false);
     }
   }, [loadAll]);
 
   useEffect(() => {
-    void initClient();
+    void Promise.resolve().then(() => initClient());
 
     const handleClientChange = () => {
       const stored = getSelectedClientId();
@@ -165,8 +165,8 @@ export default function OffSitePage() {
         ],
       });
       await loadTasks(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to create task");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to create task");
     }
   };
 
@@ -190,8 +190,8 @@ export default function OffSitePage() {
       const updated = { ...task, draft: res.draft, status: "drafting" };
       setSelectedTask(updated);
       await loadTasks(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to draft response");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to draft response");
     } finally {
       setDraftingTaskId(null);
     }
@@ -217,8 +217,8 @@ export default function OffSitePage() {
       setSelectedTask(null);
       setPostedUrlInput("");
       await loadTasks(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to update task");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to update task");
     }
   };
 
@@ -236,8 +236,8 @@ export default function OffSitePage() {
         changes: [{ label: task.platform, before: task.status, after: "deleted" }],
       });
       await loadTasks(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to delete task");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete task");
     }
   };
 
@@ -263,8 +263,8 @@ export default function OffSitePage() {
         items: domains.length > 0 ? domains : undefined,
       });
       await loadTargets(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Discovery failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Discovery failed");
     } finally {
       setDiscovering(false);
     }
@@ -275,8 +275,8 @@ export default function OffSitePage() {
     try {
       const full = await outreachApi.getTarget(clientId, targetId);
       setSelectedTarget(full);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load target details");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load target details");
     }
   };
 
@@ -301,8 +301,8 @@ export default function OffSitePage() {
       if (selectedTarget?.id === targetId) {
         await handleViewTarget(targetId);
       }
-    } catch (err: any) {
-      setError(err?.message || "Failed to draft pitch");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to draft pitch");
     } finally {
       setDraftingTargetId(null);
     }
@@ -329,8 +329,8 @@ export default function OffSitePage() {
         await handleViewTarget(selectedTarget.id);
       }
       await loadTargets(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Dispatch blocked: Approval required");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Dispatch blocked: Approval required");
     } finally {
       setDispatchingId(null);
     }

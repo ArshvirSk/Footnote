@@ -66,8 +66,8 @@ export default function PipelinePage() {
       setError(null);
       const data = await contentApi.pipeline(cid);
       setColumns(data.columns);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load pipeline data");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load pipeline data");
     } finally {
       setLoading(false);
     }
@@ -107,8 +107,8 @@ export default function PipelinePage() {
       await loadProposals(clientId);
       await loadPipeline(clientId);
       if (res.proposals_created > 0) setShowProposals(true);
-    } catch (err: any) {
-      setError(err?.message || "Decay scan failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Decay scan failed");
     } finally {
       setScanningDecay(false);
     }
@@ -132,8 +132,8 @@ export default function PipelinePage() {
       });
       await loadProposals(clientId);
       await loadPipeline(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Proposal decision failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Proposal decision failed");
     } finally {
       setActionLoading(null);
     }
@@ -155,8 +155,8 @@ export default function PipelinePage() {
         ],
       });
       await loadPipeline(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to generate brief");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to generate brief");
     } finally {
       setActionLoading(null);
     }
@@ -180,8 +180,8 @@ export default function PipelinePage() {
         primaryLink: { label: "Open Content Workspace", href: `/ops/content/${res.content_item_id}` },
       });
       await loadPipeline(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to generate draft");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to generate draft");
     } finally {
       setActionLoading(null);
     }
@@ -203,8 +203,8 @@ export default function PipelinePage() {
         ],
       });
       await loadPipeline(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Approval decision failed");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Approval decision failed");
     } finally {
       setActionLoading(null);
     }
@@ -227,8 +227,8 @@ export default function PipelinePage() {
         primaryLink: { label: "Inspect Published Item", href: `/ops/content/${res.id}` },
       });
       await loadPipeline(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Publishing failed. Ensure approval gate is signed off.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Publishing failed. Ensure approval gate is signed off.");
     } finally {
       setActionLoading(null);
     }
@@ -268,8 +268,8 @@ export default function PipelinePage() {
         ],
       });
       await loadPipeline(clientId);
-    } catch (err: any) {
-      setError(err?.message || "Failed to create brief");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to create brief");
     } finally {
       setActionLoading(null);
     }
