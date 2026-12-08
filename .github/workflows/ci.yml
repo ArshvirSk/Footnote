@@ -181,7 +181,7 @@ jobs:
           (cd apps/web && npx next start -p 3000) &
           WEB_PID=$!
           trap "kill $API_PID $WEB_PID || true" EXIT
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/api/v1/health && break || sleep 1; done
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/health && break || sleep 1; done
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/login && break || sleep 1; done
           PYTHONPATH=. python scripts/e2e_smoke.py
           cd apps/web && npm run test:e2e
