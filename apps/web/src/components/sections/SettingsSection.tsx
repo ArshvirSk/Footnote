@@ -49,14 +49,13 @@ import {
   adminApi,
   clients,
 } from "@/lib/api";
-
-type AdminTab = "users" | "audit" | "spend" | "caps" | "engines";
+import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
+import ActionButton from "@/components/ActionButton";
 
 export default function AdminPage() {
-  const [activeTab, setActiveTab] = useState<AdminTab>("users");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   // 1. Users state
   const [userList, setUserList] = useState<AdminUser[]>([]);
@@ -78,6 +77,16 @@ export default function AdminPage() {
   const [agentRuns, setAgentRuns] = useState<AgentRunItem[]>([]);
 
   // 4. Billing caps state
+  const [billingLimitsByClient, setBillingLimitsByClient] = useState<
+    Record<
+      string,
+      {
+        configured: boolean;
+        active_prompts: number;
+        billing_limits: { max_prompts: number; max_monthly_spend_usd: number; max_runs_per_day: number };
+      }
+    >
+  >({});
   const [selectedClientForCaps, setSelectedClientForCaps] = useState<Client | null>(null);
   const [capMaxPrompts, setCapMaxPrompts] = useState("");
   const [capMaxMonthlySpend, setCapMaxMonthlySpend] = useState("");
@@ -100,59 +109,55 @@ export default function AdminPage() {
   const [pruningData, setPruningData] = useState(false);
   const [pruneResult, setPruneResult] = useState<string | null>(null);
 
-  const loadDataForTab = async (tab: AdminTab) => {
+  const loadDataForTab = async (tab?: string) => {
     try {
       setLoading(true);
       setError(null);
-
-      if (tab === "users") {
-        const [users, clientList] = await Promise.all([
+      const [users, clientList, logsRes, spend, runs, statuses, releases, drift, daemon, tables, capsList] =
+        await Promise.all([
           adminApi.listUsers(),
           clients.list(true),
-        ]);
-        setUserList(users);
-        setAllClients(clientList);
-      } else if (tab === "audit") {
-        const res = await adminApi.listAuditLogs({
-          action: auditActionFilter || undefined,
-          limit: 50,
-        });
-        setAuditLogs(res.items);
-        setAuditTotal(res.total);
-      } else if (tab === "spend") {
-        const [spend, runs] = await Promise.all([
+          adminApi.listAuditLogs({ action: auditActionFilter || undefined, limit: 50 }),
           adminApi.getSpend(),
           adminApi.listAgentRuns({ limit: 40 }),
-        ]);
-        setSpendData(spend);
-        setAgentRuns(runs);
-      } else if (tab === "caps") {
-        const clientList = await clients.list(true);
-        setAllClients(clientList);
-      } else if (tab === "engines") {
-        const [statuses, releases, drift, daemon, tables] = await Promise.all([
           adminApi.getEngineStatus(),
           adminApi.listModelReleases(),
           adminApi.getModelDriftSummary(),
           adminApi.getDaemonStatus(),
           adminApi.getMaintenanceTables(),
+          adminApi.listBillingLimits().catch(() => []),
         ]);
-        setEngineStatus(statuses);
-        setModelReleases(releases);
-        setDriftSummary(drift);
-        setDaemonStatus(daemon);
-        setTableCounts(tables);
+      setUserList(users);
+      setAllClients(clientList);
+      const nextCapsMap: typeof billingLimitsByClient = {};
+      for (const entry of capsList) {
+        nextCapsMap[entry.client_id] = {
+          configured: entry.configured,
+          active_prompts: entry.active_prompts,
+          billing_limits: entry.billing_limits,
+        };
       }
+      setBillingLimitsByClient(nextCapsMap);
+      setAuditLogs(logsRes.items);
+      setAuditTotal(logsRes.total);
+      setSpendData(spend);
+      setAgentRuns(runs);
+      setEngineStatus(statuses);
+      setModelReleases(releases);
+      setDriftSummary(drift);
+      setDaemonStatus(daemon);
+      setTableCounts(tables);
+      void tab;
     } catch (err: any) {
-      setError(err?.message || "Failed to load admin module data");
+      setError(err?.message || "Failed to load settings module data");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadDataForTab(activeTab);
-  }, [activeTab]);
+    void loadDataForTab();
+  }, []);
 
   // Handle User Invitation
   const handleInviteUser = async (e: React.FormEvent) => {
@@ -162,12 +167,22 @@ export default function AdminPage() {
     try {
       setInviteSubmitting(true);
       setError(null);
-      await adminApi.createUser({
+      const created = await adminApi.createUser({
         email: inviteEmail,
         role: inviteRole,
         client_ids: inviteClientIds,
       });
-      setNotice(`User ${inviteEmail} successfully created/invited with role ${inviteRole}`);
+      setReceipt({
+        title: "Workspace User Provisioned",
+        summary: `Provisioned ${created.email} with role "${created.role}" and access to ${inviteClientIds.length} website(s).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Email", value: created.email },
+          { label: "Role", value: created.role },
+          { label: "Websites", value: String(inviteClientIds.length) },
+        ],
+      });
       setShowInviteModal(false);
       setInviteEmail("");
       setInviteClientIds([]);
@@ -181,10 +196,20 @@ export default function AdminPage() {
 
   // Handle User Deletion
   const handleDeleteUser = async (uid: string, email: string) => {
-    if (!confirm(`Are you sure you want to revoke all access for ${email}?`)) return;
     try {
       await adminApi.deleteUser(uid);
-      setNotice(`Access revoked for ${email}`);
+      setReceipt({
+        kind: "DO",
+        title: "User Access Revoked",
+        summary: `Removed org membership and workspace access for ${email}.`,
+        tone: "info",
+        timestamp: new Date().toLocaleTimeString(),
+        changes: [{ label: email, before: "active", after: "revoked" }],
+        metrics: [
+          { label: "Email", value: email },
+          { label: "User ID", value: uid.slice(0, 8) },
+        ],
+      });
       await loadDataForTab("users");
     } catch (err: any) {
       setError(err?.message || "Failed to delete user");
@@ -192,18 +217,52 @@ export default function AdminPage() {
   };
 
   // Handle Caps Submission
-  const handleSaveCaps = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveCaps = async () => {
     if (!selectedClientForCaps) return;
+    const prevCaps = billingLimitsByClient[selectedClientForCaps.id]?.billing_limits || {
+      max_prompts: 1000,
+      max_monthly_spend_usd: 500,
+      max_runs_per_day: 50,
+    };
 
     try {
       setCapSubmitting(true);
-      await adminApi.updateBillingLimits(selectedClientForCaps.id, {
+      const updated = await adminApi.updateBillingLimits(selectedClientForCaps.id, {
         max_prompts: capMaxPrompts ? parseInt(capMaxPrompts, 10) : undefined,
         max_monthly_spend_usd: capMaxMonthlySpend ? parseFloat(capMaxMonthlySpend) : undefined,
         max_runs_per_day: capMaxRunsPerDay ? parseInt(capMaxRunsPerDay, 10) : undefined,
       });
-      setNotice(`Safety caps updated for ${selectedClientForCaps.name}`);
+      const before = updated.before_limits || prevCaps;
+      const after = updated.billing_limits;
+      setReceipt({
+        clientId: selectedClientForCaps.id,
+        kind: "DO",
+        title: `Safety Caps Updated — ${selectedClientForCaps.name}`,
+        summary: `Persisted saved billing_limits for ${selectedClientForCaps.name} and logged an audit event.`,
+        tone: "success",
+        changes: [
+          {
+            label: "Monthly Spend Cap",
+            before: `$${Number(before.max_monthly_spend_usd).toFixed(2)}`,
+            after: `$${Number(after.max_monthly_spend_usd).toFixed(2)}`,
+          },
+          {
+            label: "Max Prompts",
+            before: String(before.max_prompts),
+            after: String(after.max_prompts),
+          },
+          {
+            label: "Daily Runs Cap",
+            before: String(before.max_runs_per_day),
+            after: String(after.max_runs_per_day),
+          },
+        ],
+        metrics: [
+          { label: "Spend Cap", value: `$${Number(after.max_monthly_spend_usd).toFixed(2)}/mo` },
+          { label: "Max Prompts", value: String(after.max_prompts) },
+          { label: "Runs / Day", value: String(after.max_runs_per_day) },
+        ],
+      });
       setSelectedClientForCaps(null);
       await loadDataForTab("caps");
     } catch (err: any) {
@@ -219,7 +278,16 @@ export default function AdminPage() {
       setReparsing(true);
       const res = await adminApi.triggerReparse();
       setReparseResult(`Queued re-parsing of ${res.count} answer items.`);
-      setNotice(`Engine answers re-parsing dispatched (${res.count} records)`);
+      setReceipt({
+        title: "Answer Reparse Dispatched",
+        summary: `Status "${res.status}": dispatched ${res.count} historical answer record(s) for parser v2 re-evaluation.`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Status", value: res.status },
+          { label: "Records", value: String(res.count) },
+        ],
+      });
     } catch (err: any) {
       setError(err?.message || "Failed to dispatch re-parse");
     } finally {
@@ -233,11 +301,24 @@ export default function AdminPage() {
       setCheckingModels(true);
       setError(null);
       const res = await adminApi.checkModelReleases();
-      setNotice(
-        res.newly_detected.length > 0
-          ? `Discovered ${res.newly_detected.length} new model release(s)!`
-          : "Engine scan complete: all models match baseline registry."
-      );
+      setReceipt({
+        title: "Model Release Drift Scan Complete",
+        summary:
+          res.newly_detected.length > 0
+            ? `Detected ${res.newly_detected.length} new model release(s) (${res.total_events} total tracked events).`
+            : `No unseen model drift detected (${res.total_events} total tracked events match baseline).`,
+        tone: res.newly_detected.length > 0 ? "partial" : "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "New Releases", value: String(res.newly_detected.length) },
+          { label: "Total Events", value: String(res.total_events) },
+        ],
+        itemsTitle: res.newly_detected.length > 0 ? "Newly detected model labels" : undefined,
+        items:
+          res.newly_detected.length > 0
+            ? res.newly_detected.map((m) => `${m.engine}: ${m.model_label}`)
+            : undefined,
+      });
       await loadDataForTab("engines");
     } catch (err: any) {
       setError(err?.message || "Failed to scan model releases");
@@ -257,7 +338,17 @@ export default function AdminPage() {
       } else {
         res = await adminApi.rebaselinePrompts({ engine });
       }
-      setNotice(`Successfully calibrated and re-baselined ${res.updated_prompts} prompt(s).`);
+      setReceipt({
+        title: "Prompt Baselines Re-Calibrated",
+        summary: `Re-baselined ${res.updated_prompts} prompt(s) (status: ${res.status}${engine ? `, engine: ${engine}` : ""}).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Updated Prompts", value: String(res.updated_prompts) },
+          { label: "Status", value: res.status },
+          { label: "Scope", value: releaseId ? `Release ${releaseId.slice(0, 8)}` : engine ?? "All engines" },
+        ],
+      });
       await loadDataForTab("engines");
     } catch (err: any) {
       setError(err?.message || "Failed to re-baseline prompts");
@@ -272,7 +363,22 @@ export default function AdminPage() {
       setTriggeringDaemon(true);
       setError(null);
       const res = await adminApi.triggerDaemon();
-      setNotice(`Background daemon completed cycle: ${Object.keys(res.tasks).length} tasks executed.`);
+      const taskEntries = Object.entries(res.tasks);
+      setReceipt({
+        title: "Background Daemon Cycle Executed",
+        summary: `Completed ${taskEntries.length} maintenance task(s) at ${res.executed_at} (status: ${res.cycle_status}).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Cycle Status", value: res.cycle_status },
+          { label: "Tasks Executed", value: String(taskEntries.length) },
+        ],
+        steps: taskEntries.map(([taskName, payload]) => ({
+          label: taskName.replace(/_/g, " "),
+          status: "done",
+          detail: typeof payload === "object" && payload ? JSON.stringify(payload) : String(payload),
+        })),
+      });
       await loadDataForTab("engines");
     } catch (err: any) {
       setError(err?.message || "Failed to run background daemon cycle");
@@ -295,7 +401,18 @@ export default function AdminPage() {
       setPruneResult(
         `Pruned ${res.total_pruned} total records (${res.pruned_failed_answers} failed answers, ${res.pruned_agent_runs} agent runs, ${res.pruned_audit_logs} audit logs).`
       );
-      setNotice(`Database maintenance completed: ${res.total_pruned} rows cleaned up.`);
+      setReceipt({
+        title: "Retention Pruning Completed",
+        summary: `Removed ${res.total_pruned} stale record(s) across answers, agent runs, and audit logs.`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Total Pruned", value: String(res.total_pruned) },
+          { label: "Failed Answers", value: String(res.pruned_failed_answers) },
+          { label: "Agent Runs", value: String(res.pruned_agent_runs) },
+          { label: "Audit Logs", value: String(res.pruned_audit_logs) },
+        ],
+      });
       await loadDataForTab("engines");
     } catch (err: any) {
       setError(err?.message || "Failed to prune database records");
@@ -307,45 +424,20 @@ export default function AdminPage() {
   const isPortalRole = inviteRole === "client_approver" || inviteRole === "client_viewer";
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16 animate-in fade-in duration-300">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Enterprise Admin Console
-            </h1>
-            <span className="bg-slate-900 text-white text-[11px] font-bold px-2 py-0.5 rounded uppercase tracking-wider">
-              Governance
-            </span>
-          </div>
-          <p className="text-sm text-slate-500 mt-1">
-            Role-based access control, queryable audit trail, LLM cost telemetry, and client safety limits.
-          </p>
-        </div>
-
+    <div className="space-y-8 w-full pb-16">
+      <div className="flex justify-end">
         <button
-          onClick={() => loadDataForTab(activeTab)}
+          onClick={() => loadDataForTab()}
           disabled={loading}
           className="inline-flex items-center px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 shadow-2xs transition disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin text-slate-400" : "text-slate-600"}`} />
-          Refresh Console
+          Refresh Settings Data
         </button>
       </div>
 
-      {/* Notices & Errors */}
-      {notice && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs flex items-center justify-between shadow-2xs animate-in fade-in">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <button onClick={() => setNotice(null)} className="text-emerald-600 hover:text-emerald-800">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+      {/* Execution Proof & Errors */}
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl text-xs flex items-center justify-between shadow-2xs animate-in fade-in">
@@ -359,65 +451,10 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* Admin Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 text-xs font-semibold">
-        <button
-          onClick={() => setActiveTab("users")}
-          className={`px-4 py-3 border-b-2 flex items-center gap-2 transition ${
-            activeTab === "users"
-              ? "border-slate-900 text-slate-900"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          <Users className="w-4 h-4" /> Users &amp; Permissions
-        </button>
-        <button
-          onClick={() => setActiveTab("audit")}
-          className={`px-4 py-3 border-b-2 flex items-center gap-2 transition ${
-            activeTab === "audit"
-              ? "border-slate-900 text-slate-900"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          <Activity className="w-4 h-4" /> Audit Trail ({auditTotal || "Live"})
-        </button>
-        <button
-          onClick={() => setActiveTab("spend")}
-          className={`px-4 py-3 border-b-2 flex items-center gap-2 transition ${
-            activeTab === "spend"
-              ? "border-slate-900 text-slate-900"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          <DollarSign className="w-4 h-4" /> Agent Runs &amp; LLM Spend
-        </button>
-        <button
-          onClick={() => setActiveTab("caps")}
-          className={`px-4 py-3 border-b-2 flex items-center gap-2 transition ${
-            activeTab === "caps"
-              ? "border-slate-900 text-slate-900"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          <Shield className="w-4 h-4" /> Client Safety Caps
-        </button>
-        <button
-          onClick={() => setActiveTab("engines")}
-          className={`px-4 py-3 border-b-2 flex items-center gap-2 transition ${
-            activeTab === "engines"
-              ? "border-slate-900 text-slate-900"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          <Zap className="w-4 h-4" /> System &amp; Engine Status
-        </button>
-      </div>
-
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* TAB 1: USERS & PERMISSIONS (RBAC) */}
+      {/* SECTION 1: USERS & PERMISSIONS (RBAC) */}
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {activeTab === "users" && (
-        <div className="space-y-4">
+      <section id="users" className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-bold text-slate-900">Team &amp; Client Access Roster</h2>
@@ -493,13 +530,36 @@ export default function AdminPage() {
                         {u.created_at ? new Date(u.created_at).toLocaleDateString() : "—"}
                       </td>
                       <td className="py-3.5 px-4 text-right">
-                        <button
-                          onClick={() => handleDeleteUser(u.user_id, u.email)}
-                          className="text-rose-600 hover:text-rose-800 p-1 hover:bg-rose-50 rounded"
-                          title="Revoke access"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <ActionButton
+                          label="Revoke"
+                          kind="DO"
+                          variant="danger"
+                          size="xs"
+                          showKindBadge={false}
+                          icon={<Trash2 className="w-3.5 h-3.5" />}
+                          onPreview={() => ({
+                            dry_run: true,
+                            action_key: "admin.revoke_user",
+                            title: `Revoke access for ${u.email}`,
+                            kind: "DO",
+                            summary: `Removes ${u.email} from org_members and client_members.`,
+                            what_will_happen: [
+                              `Revoke workspace role (${u.role}) and all assigned website memberships.`,
+                              "Record audit_log revocation event.",
+                            ],
+                            what_will_not_change: [
+                              "Historical audit_log and approval records created by this user remain intact.",
+                            ],
+                            counts: { email: u.email, role: u.role },
+                            estimated_api_calls: 0,
+                            estimated_cost_usd: 0,
+                            estimated_seconds: 1,
+                            publishes_externally: false,
+                            reversible: true,
+                            reversibility_note: "User can be re-invited later.",
+                          })}
+                          onRun={() => handleDeleteUser(u.user_id, u.email)}
+                        />
                       </td>
                     </tr>
                   );
@@ -507,14 +567,12 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+      </section>
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* TAB 2: AUDIT TRAIL */}
+      {/* SECTION 2: AUDIT TRAIL */}
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {activeTab === "audit" && (
-        <div className="space-y-4">
+      <section id="audit-log" className="space-y-4 pt-4 border-t border-slate-200">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-bold text-slate-900">Immutable Audit Trail</h2>
@@ -592,14 +650,13 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+      </section>
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* TAB 3: SPEND & AGENT RUNS */}
+      {/* SECTION 3: SPEND & AGENT RUNS */}
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {activeTab === "spend" && spendData && (
-        <div className="space-y-6">
+      {spendData && (
+        <section id="daemon" className="space-y-6 pt-4 border-t border-slate-200">
           {/* 4 Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
@@ -737,14 +794,13 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       )}
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* TAB 4: CLIENT SAFETY CAPS */}
+      {/* SECTION 4: CLIENT SAFETY CAPS */}
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {activeTab === "caps" && (
-        <div className="space-y-4">
+      <section id="caps" className="space-y-4 pt-4 border-t border-slate-200">
           <div>
             <h2 className="text-base font-bold text-slate-900">Client Safety Caps &amp; Billing Limits</h2>
             <p className="text-xs text-slate-500">
@@ -765,49 +821,67 @@ export default function AdminPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {allClients.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50/70 transition">
-                    <td className="py-3.5 px-4 font-bold text-slate-900">
-                      {c.name}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono text-slate-600">
-                      {c.primary_domain}
-                    </td>
-                    <td className="py-3.5 px-4 font-medium text-slate-800">
-                      $500.00 / mo
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600">
-                      1,000 Prompts
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600">
-                      50 Runs / day
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        onClick={() => {
-                          setSelectedClientForCaps(c);
-                          setCapMaxPrompts("1000");
-                          setCapMaxMonthlySpend("500");
-                          setCapMaxRunsPerDay("50");
-                        }}
-                        className="inline-flex items-center px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold transition"
-                      >
-                        <Edit2 className="w-3 h-3 mr-1" /> Edit Caps
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {allClients.map((c) => {
+                  const capsInfo = billingLimitsByClient[c.id];
+                  const savedLimits = capsInfo?.billing_limits || {
+                    max_monthly_spend_usd: 500,
+                    max_prompts: 1000,
+                    max_runs_per_day: 50,
+                  };
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-50/70 transition">
+                      <td className="py-3.5 px-4 font-bold text-slate-900">
+                        <div className="flex items-center gap-2">
+                          <span>{c.name}</span>
+                          <span
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                              capsInfo?.configured
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : "bg-slate-100 text-slate-500"
+                            }`}
+                          >
+                            {capsInfo?.configured ? "Saved" : "Default"}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-slate-600">
+                        {c.primary_domain}
+                      </td>
+                      <td className="py-3.5 px-4 font-medium text-slate-800">
+                        ${Number(savedLimits.max_monthly_spend_usd).toFixed(2)} / mo
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600">
+                        {Number(savedLimits.max_prompts).toLocaleString()} Prompts
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600">
+                        {Number(savedLimits.max_runs_per_day).toLocaleString()} Runs / day
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedClientForCaps(c);
+                            setCapMaxPrompts(String(savedLimits.max_prompts));
+                            setCapMaxMonthlySpend(String(savedLimits.max_monthly_spend_usd));
+                            setCapMaxRunsPerDay(String(savedLimits.max_runs_per_day));
+                          }}
+                          className="inline-flex items-center px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold transition"
+                        >
+                          <Edit2 className="w-3 h-3 mr-1" /> Edit Caps
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+      </section>
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* TAB 5: SYSTEM & ENGINES */}
+      {/* SECTION 5: SYSTEM & ENGINES */}
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {activeTab === "engines" && (
-        <div className="space-y-6">
+      <section id="engines" className="space-y-6 pt-4 border-t border-slate-200">
           <div className="bg-white border border-slate-200 rounded-2xl p-6 md:p-8 shadow-2xs space-y-4">
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Key className="w-5 h-5 text-slate-500" />
@@ -861,14 +935,17 @@ export default function AdminPage() {
               )}
             </div>
 
-            <button
-              onClick={handleTriggerReparse}
-              disabled={reparsing}
-              className="inline-flex items-center px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-2xs transition disabled:opacity-50 flex-shrink-0"
-            >
-              {reparsing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <RefreshCw className="w-3.5 h-3.5 mr-1.5" />}
-              Dispatch Re-parse
-            </button>
+            <ActionButton
+              label="Reparse All Answers"
+              kind="DO"
+              variant="primary"
+              size="sm"
+              busy={reparsing}
+              icon={<RefreshCw className="w-3.5 h-3.5" />}
+              whatThisDoes="Re-evaluates stored AI answers against current brand aliases and Rules v2 without querying external LLMs."
+              onPreview={() => adminApi.previewReparse()}
+              onRun={handleTriggerReparse}
+            />
           </div>
 
           {/* ───────────────────────────────────────────────────────────── */}
@@ -895,14 +972,17 @@ export default function AdminPage() {
                   {checkingModels ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <RefreshCw className="w-3.5 h-3.5 mr-1.5" />}
                   Scan Engine Releases
                 </button>
-                <button
-                  onClick={() => handleRebaseline()}
-                  disabled={rebaselining}
-                  className="inline-flex items-center px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition disabled:opacity-50"
-                >
-                  {rebaselining ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />}
-                  Re-baseline All Prompts
-                </button>
+                <ActionButton
+                  label="Re-baseline All Prompts"
+                  kind="DO"
+                  variant="primary"
+                  size="sm"
+                  busy={rebaselining}
+                  icon={<ShieldCheck className="w-3.5 h-3.5" />}
+                  whatThisDoes="Updates baseline calibration markers on all active prompts after model release drift."
+                  onPreview={() => adminApi.previewRebaselinePrompts()}
+                  onRun={() => handleRebaseline()}
+                />
               </div>
             </div>
 
@@ -990,12 +1070,15 @@ export default function AdminPage() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <button
-                            onClick={() => handleRebaseline(rel.engine, rel.id)}
-                            className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg transition"
-                          >
-                            Re-baseline {rel.engine}
-                          </button>
+                          <ActionButton
+                            label={`Re-baseline ${rel.engine}`}
+                            kind="DO"
+                            variant="subtle"
+                            size="xs"
+                            showKindBadge={false}
+                            onPreview={() => adminApi.previewRebaselineForRelease(rel.id)}
+                            onRun={() => handleRebaseline(rel.engine, rel.id)}
+                          />
                         </td>
                       </tr>
                     ))
@@ -1031,14 +1114,17 @@ export default function AdminPage() {
                     Daemon {daemonStatus.status === "active" ? "Active" : "Idle"}
                   </span>
                 )}
-                <button
-                  onClick={handleTriggerDaemon}
-                  disabled={triggeringDaemon}
-                  className="inline-flex items-center px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition disabled:opacity-50"
-                >
-                  {triggeringDaemon ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Play className="w-3.5 h-3.5 mr-1.5" />}
-                  Run Maintenance Cycle
-                </button>
+                <ActionButton
+                  label="Run Maintenance Cycle"
+                  kind="DO"
+                  variant="primary"
+                  size="sm"
+                  busy={triggeringDaemon}
+                  icon={<Play className="w-3.5 h-3.5" />}
+                  whatThisDoes="Executes scheduled batch collection, metric rollup, decay scan, drift scan, and retention pruning."
+                  onPreview={() => adminApi.previewDaemon()}
+                  onRun={handleTriggerDaemon}
+                />
               </div>
             </div>
 
@@ -1055,11 +1141,11 @@ export default function AdminPage() {
                   <div key={task.key} className="p-3 bg-slate-50 border border-slate-200/80 rounded-xl space-y-1">
                     <div className="text-[10px] uppercase font-bold text-slate-500">{task.label}</div>
                     <div className="text-lg font-bold text-slate-900">
-                      {daemonStatus.task_counts[task.key] || 0}
+                      {daemonStatus.task_counts?.[task.key] || 0}
                       <span className="text-[10px] font-normal text-slate-400 ml-1">runs</span>
                     </div>
                     <div className="text-[10px] text-slate-400 truncate">
-                      {daemonStatus.last_run[task.key]
+                      {daemonStatus.last_run?.[task.key]
                         ? new Date(daemonStatus.last_run[task.key]).toLocaleTimeString()
                         : "Scheduled"}
                     </div>
@@ -1084,14 +1170,24 @@ export default function AdminPage() {
                 </p>
               </div>
 
-              <button
-                onClick={handlePruneData}
-                disabled={pruningData}
-                className="inline-flex items-center px-3.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold transition disabled:opacity-50"
-              >
-                {pruningData ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Trash2 className="w-3.5 h-3.5 mr-1.5" />}
-                Prune Expired Data
-              </button>
+              <ActionButton
+                label="Prune Expired Data"
+                kind="DO"
+                variant="danger"
+                size="sm"
+                busy={pruningData}
+                icon={<Trash2 className="w-3.5 h-3.5" />}
+                whatThisDoes="Permanently removes expired failed/historical answers, agent runs, and old audit logs beyond retention limits."
+                onPreview={() =>
+                  adminApi.previewPrune({
+                    failed_answers_days: 30,
+                    historical_answers_days: 365,
+                    agent_runs_days: 90,
+                    audit_logs_days: 180,
+                  })
+                }
+                onRun={handlePruneData}
+              />
             </div>
 
             {pruneResult && (
@@ -1115,8 +1211,7 @@ export default function AdminPage() {
               Retention policies: Failed/mock answers (30 days) &bull; Historical answers (365 days) &bull; Agent runs (90 days) &bull; Audit trail logs (180 days).
             </div>
           </div>
-        </div>
-      )}
+      </section>
 
       {/* ─────────────────────────────────────────────────────────────────── */}
       {/* MODAL: Add / Invite User */}
@@ -1232,7 +1327,7 @@ export default function AdminPage() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveCaps} className="p-6 space-y-4">
+            <div className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Max Tracked Prompts Cap
@@ -1281,16 +1376,24 @@ export default function AdminPage() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={capSubmitting}
-                  className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5"
-                >
-                  {capSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  Update Caps
-                </button>
+                <ActionButton
+                  label="Update Caps"
+                  kind="DO"
+                  variant="primary"
+                  size="sm"
+                  busy={capSubmitting}
+                  whatThisDoes="Saves prompt, monthly spend, and daily run safety caps into client settings and logs the change."
+                  onPreview={() =>
+                    adminApi.previewUpdateBillingLimits(selectedClientForCaps.id, {
+                      max_prompts: capMaxPrompts ? parseInt(capMaxPrompts, 10) : undefined,
+                      max_monthly_spend_usd: capMaxMonthlySpend ? parseFloat(capMaxMonthlySpend) : undefined,
+                      max_runs_per_day: capMaxRunsPerDay ? parseInt(capMaxRunsPerDay, 10) : undefined,
+                    })
+                  }
+                  onRun={handleSaveCaps}
+                />
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}

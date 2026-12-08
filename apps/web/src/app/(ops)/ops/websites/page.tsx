@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Globe, Plus, Radar } from "lucide-react";
+import { Globe, HelpCircle, Plus, Radar } from "lucide-react";
 import {
   audits,
   clients,
@@ -13,6 +13,12 @@ import {
   type ClientSummary,
 } from "../../../../lib/api";
 import DemoBadge from "../../../../components/DemoBadge";
+import ActionReceipt, {
+  buildAuditReceipt,
+  buildAutoCalibrateReceipt,
+  savePendingReceipt,
+  type ReceiptData,
+} from "../../../../components/ActionReceipt";
 import { formatDateTime, pct, statusBadgeClass, statusLabel } from "../../../../lib/ui";
 
 export default function WebsitesPage() {
@@ -25,8 +31,11 @@ export default function WebsitesPage() {
   const [showForm, setShowForm] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDomain, setNewDomain] = useState("");
+  const [autoSetup, setAutoSetup] = useState(true);
+  const [simulateBaseline, setSimulateBaseline] = useState(false);
   const [saving, setSaving] = useState(false);
   const [auditingId, setAuditingId] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   async function load(demo: boolean) {
     try {
@@ -66,9 +75,27 @@ export default function WebsitesPage() {
         primary_domain: newDomain.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""),
       });
       setSelectedClientId(created.id);
+      if (autoSetup) {
+        const calRes = await websites.autoCalibrate(created.id, {
+          target_prompts: 25,
+          run_audit: true,
+          run_mock_baseline: simulateBaseline,
+        });
+        savePendingReceipt(`website:${created.id}`, buildAutoCalibrateReceipt(created.name, calRes));
+        router.push(`/ops/websites/${created.id}`);
+        return;
+      }
       setNewName("");
       setNewDomain("");
       setShowForm(false);
+      setReceipt({
+        clientId: created.id,
+        kind: "DO",
+        title: `Website Registered: ${created.name}`,
+        summary: `Created workspace for ${created.primary_domain}. Open Guided Setup to run prompts and audit calibration.`,
+        tone: "success",
+        primaryLink: { label: "Open Guided Setup", href: `/ops/websites/${created.id}` },
+      });
       await load(includeDemo);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add website");
@@ -82,8 +109,10 @@ export default function WebsitesPage() {
     setAuditingId(clientId);
     setError(null);
     try {
-      await audits.start(clientId);
-      router.push("/ops/site-audit");
+      const res = await audits.start(clientId);
+      const siteName = list.find((c) => c.id === clientId)?.name ?? "Website";
+      savePendingReceipt("audit", buildAuditReceipt(`Site Audit Completed — ${siteName}`, res));
+      router.push("/ops/fix");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Audit failed");
       setAuditingId(null);
@@ -94,10 +123,14 @@ export default function WebsitesPage() {
     <div className="space-y-6">
       <div className="flex justify-between items-end flex-wrap gap-4">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Websites</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Websites</h1>
+            <Link href="/methodology" title="How website setup & derived status work" className="text-slate-400 hover:text-slate-700">
+              <HelpCircle className="w-4 h-4" />
+            </Link>
+          </div>
           <p className="text-slate-600 mt-1">
-            Every website is tracked separately. Status is derived from its setup checklist and from the
-            data actually collected for it.
+            Register client domains and complete each site&apos;s 7-step guided setup calibration.
           </p>
         </div>
         <div className="flex items-center gap-4">
@@ -119,6 +152,8 @@ export default function WebsitesPage() {
           </button>
         </div>
       </div>
+
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>
@@ -154,13 +189,35 @@ export default function WebsitesPage() {
               />
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-6 text-xs text-slate-600 pt-1">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoSetup}
+                onChange={(e) => setAutoSetup(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              <span>Auto-calibrate profile, personas, 25 buyer prompts &amp; live audit</span>
+            </label>
+            {autoSetup && (
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={simulateBaseline}
+                  onChange={(e) => setSimulateBaseline(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300"
+                />
+                <span>Also run simulated baseline (no API credits required)</span>
+              </label>
+            )}
+          </div>
           <div className="flex gap-3">
             <button
               type="submit"
               disabled={saving || !newName.trim() || !newDomain.trim()}
               className="px-4 py-2 bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition font-medium text-sm disabled:opacity-60"
             >
-              {saving ? "Adding…" : "Add website"}
+              {saving ? (autoSetup ? "Setting up & auditing…" : "Adding…") : autoSetup ? "Create & Auto-Calibrate" : "Add website"}
             </button>
             <button
               type="button"

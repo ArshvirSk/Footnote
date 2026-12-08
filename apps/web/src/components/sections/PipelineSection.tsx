@@ -20,6 +20,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import ActionButton from "@/components/ActionButton";
+import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
 import {
   contentApi,
   refreshApi,
@@ -36,7 +38,7 @@ export default function PipelinePage() {
   const [error, setError] = useState<string | null>(null);
   const [columns, setColumns] = useState<PipelineKanbanColumn[]>([]);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   // New brief modal
   const [showNewBrief, setShowNewBrief] = useState(false);
@@ -90,9 +92,18 @@ export default function PipelinePage() {
       setScanningDecay(true);
       setError(null);
       const res = await refreshApi.scan(clientId);
-      setNotice(
-        `Decay scan complete: ${res.scanned} scanned, ${res.decayed_found} decayed items detected, ${res.proposals_created} refresh proposals created.`
-      );
+      setReceipt({
+        title: "Content Decay Scan Completed",
+        summary: `Scanned ${res.scanned} published piece(s); flagged ${res.decayed_found} decaying item(s) and created ${res.proposals_created} refresh proposal(s).`,
+        tone: res.decayed_found > 0 ? "partial" : "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Scanned", value: String(res.scanned) },
+          { label: "Decayed Found", value: String(res.decayed_found) },
+          { label: "Proposals", value: String(res.proposals_created) },
+          { label: "Threshold", value: String(res.decay_threshold) },
+        ],
+      });
       await loadProposals(clientId);
       await loadPipeline(clientId);
       if (res.proposals_created > 0) setShowProposals(true);
@@ -107,8 +118,18 @@ export default function PipelinePage() {
     if (!clientId) return;
     try {
       setActionLoading(`prop-${proposalId}`);
-      await refreshApi.decideProposal(clientId, proposalId, decision);
-      setNotice(`Refresh proposal ${decision === "approved" ? "approved & queued for publishing" : "rejected"}.`);
+      const res = await refreshApi.decideProposal(clientId, proposalId, decision);
+      setReceipt({
+        title: decision === "approved" ? "Refresh Proposal Approved" : "Refresh Proposal Rejected",
+        summary: `Proposal ${res.proposal_id.slice(0, 8)} marked ${res.decision} (${res.status}).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Proposal", value: res.proposal_id.slice(0, 8) },
+          { label: "Decision", value: res.decision },
+          { label: "Status", value: res.status },
+        ],
+      });
       await loadProposals(clientId);
       await loadPipeline(clientId);
     } catch (err: any) {
@@ -122,8 +143,17 @@ export default function PipelinePage() {
     if (!clientId) return;
     try {
       setActionLoading(`brief-${gapId}`);
-      await contentApi.generateBrief(clientId, gapId);
-      setNotice("AI brief generated from gap!");
+      const res = await contentApi.generateBrief(clientId, gapId);
+      setReceipt({
+        title: "AI Content Brief Generated",
+        summary: `Generated structured brief "${res.title}" (ID: ${res.brief_id.slice(0, 8)}) from visibility gap.`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Brief ID", value: res.brief_id.slice(0, 8) },
+          { label: "Gap ID", value: gapId.slice(0, 8) },
+        ],
+      });
       await loadPipeline(clientId);
     } catch (err: any) {
       setError(err?.message || "Failed to generate brief");
@@ -136,8 +166,19 @@ export default function PipelinePage() {
     if (!clientId) return;
     try {
       setActionLoading(`draft-${briefId}`);
-      await contentApi.generateDraft(clientId, briefId);
-      setNotice("3-pass AI draft generated (Strategist → Writer → Editor)!");
+      const res = await contentApi.generateDraft(clientId, briefId);
+      setReceipt({
+        title: "3-Pass AI Draft Created",
+        summary: `Created "${res.title}" (v${res.version_no}) via Strategist -> Writer -> Editor with ${res.claims?.length ?? 0} verified claim(s).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Item ID", value: res.content_item_id.slice(0, 8) },
+          { label: "Version", value: `v${res.version_no}` },
+          { label: "Claims", value: String(res.claims?.length ?? 0) },
+        ],
+        primaryLink: { label: "Open Content Workspace", href: `/ops/content/${res.content_item_id}` },
+      });
       await loadPipeline(clientId);
     } catch (err: any) {
       setError(err?.message || "Failed to generate draft");
@@ -150,8 +191,17 @@ export default function PipelinePage() {
     if (!clientId) return;
     try {
       setActionLoading(`appr-${approvalId}`);
-      await contentApi.actionApproval(clientId, approvalId, action);
-      setNotice(`Gate decision: ${action === "approve" ? "Approved" : "Rejected"} successfully`);
+      const res = await contentApi.actionApproval(clientId, approvalId, action);
+      setReceipt({
+        title: action === "approve" ? "Approval Gate Passed" : "Approval Gate Rejected",
+        summary: `Approval ${approvalId.slice(0, 8)} ${res.status} -> content status "${res.new_status}".`,
+        tone: action === "approve" ? "success" : "partial",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Decision", value: action },
+          { label: "Content Status", value: res.new_status },
+        ],
+      });
       await loadPipeline(clientId);
     } catch (err: any) {
       setError(err?.message || "Approval decision failed");
@@ -164,8 +214,18 @@ export default function PipelinePage() {
     if (!clientId) return;
     try {
       setActionLoading(`pub-${itemId}`);
-      await contentApi.updateItem(clientId, itemId, { status: "published" });
-      setNotice("Content published to live targets!");
+      const res = await contentApi.updateItem(clientId, itemId, { status: "published" });
+      setReceipt({
+        title: "Content Item Published",
+        summary: `Updated content item ${res.id.slice(0, 8)} to "${res.status}".`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Item ID", value: res.id.slice(0, 8) },
+          { label: "Status", value: res.status },
+        ],
+        primaryLink: { label: "Inspect Published Item", href: `/ops/content/${res.id}` },
+      });
       await loadPipeline(clientId);
     } catch (err: any) {
       setError(err?.message || "Publishing failed. Ensure approval gate is signed off.");
@@ -180,7 +240,7 @@ export default function PipelinePage() {
 
     try {
       setActionLoading("new-brief");
-      await contentApi.createBrief(clientId, {
+      const created = await contentApi.createBrief(clientId, {
         title: briefTitle,
         angle: briefAngle,
         sources: briefSources
@@ -197,7 +257,16 @@ export default function PipelinePage() {
       setBriefTitle("");
       setBriefAngle("");
       setBriefSources("");
-      setNotice("Brief created successfully!");
+      setReceipt({
+        title: "Content Brief Created",
+        summary: `Saved manual brief "${briefTitle}" (ID: ${created.id.slice(0, 8)}, status: ${created.status}).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Brief ID", value: created.id.slice(0, 8) },
+          { label: "Status", value: created.status },
+        ],
+      });
       await loadPipeline(clientId);
     } catch (err: any) {
       setError(err?.message || "Failed to create brief");
@@ -207,12 +276,12 @@ export default function PipelinePage() {
   };
 
   return (
-    <div className="h-[calc(100vh-6rem)] flex flex-col space-y-4">
+    <section id="pipeline" className="space-y-4">
       {/* Header bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Content Pipeline</h1>
+            <h2 className="text-xl font-semibold tracking-tight text-slate-900">Editorial Pipeline &amp; Approvals</h2>
             <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-100 text-emerald-800">
               M4 Engine Live
             </span>
@@ -225,14 +294,17 @@ export default function PipelinePage() {
         <div className="flex items-center gap-2">
           {clientId && (
             <>
-              <button
-                onClick={handleScanDecay}
-                disabled={scanningDecay}
-                className="inline-flex items-center px-3 py-1.5 border border-purple-200 rounded-lg text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 transition shadow-2xs disabled:opacity-50"
-              >
-                <Sparkles className={`w-3.5 h-3.5 mr-1.5 ${scanningDecay ? "animate-spin text-purple-500" : "text-purple-600"}`} />
-                {scanningDecay ? "Scanning…" : "Scan Decay"}
-              </button>
+              <ActionButton
+                label={scanningDecay ? "Scanning…" : "Scan Content Decay"}
+                kind="DO"
+                variant="soft"
+                size="xs"
+                busy={scanningDecay}
+                icon={<Sparkles className="w-3.5 h-3.5" />}
+                whatThisDoes="Checks published articles for mention/citation drops and creates pending refresh proposals."
+                onPreview={() => refreshApi.previewScan(clientId)}
+                onRun={handleScanDecay}
+              />
 
               {proposals.length > 0 && (
                 <button
@@ -265,17 +337,7 @@ export default function PipelinePage() {
       </div>
 
       {/* Notifications / Errors */}
-      {notice && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2 rounded-lg text-xs flex items-center justify-between shadow-sm animate-in fade-in">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <button onClick={() => setNotice(null)} className="text-emerald-600 hover:text-emerald-800">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-2 rounded-lg text-xs flex items-center justify-between shadow-sm animate-in fade-in">
@@ -290,7 +352,7 @@ export default function PipelinePage() {
       )}
 
       {/* Kanban Board Container */}
-      <div className="flex-1 overflow-x-auto pb-4">
+      <div id="approvals" className="overflow-x-auto pb-4">
         {loading && columns.length === 0 ? (
           <div className="h-64 flex flex-col items-center justify-center text-slate-400 gap-2">
             <Loader2 className="w-6 h-6 animate-spin text-slate-500" />
@@ -328,6 +390,25 @@ export default function PipelinePage() {
               </div>
             ))}
           </div>
+        )}
+      </div>
+
+      {/* Inline Published & Decay Section anchor */}
+      <div id="decay" className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">Published Content Decay Monitor</h3>
+          <p className="text-xs text-slate-500">
+            {proposals.length} pending refresh proposal(s) awaiting diff review &amp; republishing.
+          </p>
+        </div>
+        {proposals.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowProposals(true)}
+            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-semibold"
+          >
+            Review Refresh Proposals ({proposals.length})
+          </button>
         )}
       </div>
 
@@ -500,7 +581,7 @@ export default function PipelinePage() {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 
   function renderCard(card: KanbanCard) {
@@ -565,35 +646,35 @@ export default function PipelinePage() {
         <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-1 text-xs">
           {/* 1. Gap card action: Trigger AI Brief */}
           {card.type === "Gap" && card.gap_id && (
-            <button
-              onClick={() => handleGenerateBrief(card.gap_id!)}
-              disabled={isBriefing}
-              className="w-full inline-flex items-center justify-center px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 rounded-lg text-xs font-medium transition disabled:opacity-50"
-            >
-              {isBriefing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
-              )}
-              Generate Brief
-            </button>
+            <ActionButton
+              label="Generate Brief"
+              kind="DRAFT"
+              variant="soft"
+              size="xs"
+              busy={isBriefing}
+              className="w-full"
+              icon={<Sparkles className="w-3.5 h-3.5" />}
+              whatThisDoes="Drafts an outline & brief from this visibility gap and submits it for human approval."
+              onPreview={clientId ? () => contentApi.previewGenerateBrief(clientId, card.gap_id!) : undefined}
+              onRun={() => handleGenerateBrief(card.gap_id!)}
+            />
           )}
 
           {/* 2. Brief card action: Trigger 3-Pass AI Draft */}
           {card.type === "Brief" && card.brief_id && (
             <div className="w-full flex items-center justify-between gap-1">
-              <button
-                onClick={() => handleGenerateDraft(card.brief_id!)}
-                disabled={isDrafting}
-                className="flex-1 inline-flex items-center justify-center px-2 py-1.5 bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100 rounded-lg text-xs font-medium transition disabled:opacity-50"
-              >
-                {isDrafting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
-                ) : (
-                  <PenTool className="w-3.5 h-3.5 mr-1 text-blue-600" />
-                )}
-                Generate Draft
-              </button>
+              <ActionButton
+                label="Generate Draft"
+                kind="DRAFT"
+                variant="soft"
+                size="xs"
+                busy={isDrafting}
+                className="flex-1"
+                icon={<PenTool className="w-3.5 h-3.5" />}
+                whatThisDoes="Runs the 3-pass agent (Strategist -> Writer -> Editor) to generate a reviewable draft."
+                onPreview={clientId ? () => contentApi.previewGenerateDraft(clientId, card.brief_id!) : undefined}
+                onRun={() => handleGenerateDraft(card.brief_id!)}
+              />
 
               {card.approval_id && card.approval_status === "pending" && (
                 <div className="flex items-center gap-1">

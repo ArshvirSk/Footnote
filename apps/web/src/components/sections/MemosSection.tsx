@@ -32,6 +32,8 @@ import {
   type ClientSummary,
 } from "@/lib/api";
 import { formatDateTime } from "@/lib/ui";
+import ActionButton from "@/components/ActionButton";
+import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
 
 export default function MemosPage() {
   const [clientId, setClientId] = useState<string | null>(null);
@@ -42,7 +44,7 @@ export default function MemosPage() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -120,11 +122,21 @@ export default function MemosPage() {
       setGenerating(true);
       setError(null);
       const res = await memosApi.generateMemo(clientId, 30);
-      setNotice(`Executive 30-Day Memo generated successfully! ("${res.title}")`);
       const updated = await memosApi.listMemos(clientId);
       setMemos(updated);
       const newlyCreated = updated.find((m) => m.id === res.memo_id);
       if (newlyCreated) setSelectedMemo(newlyCreated);
+      setReceipt({
+        title: "30-Day Executive Memo Generated",
+        summary: `Drafted "${res.title}" (status: ${res.status}). Review or approve before publishing to the Client Portal.`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Memo ID", value: res.memo_id.slice(0, 8) },
+          { label: "Status", value: res.status },
+          { label: "Window", value: "30 days" },
+        ],
+      });
     } catch (err: any) {
       setError(err?.message || "Failed to generate memo");
     } finally {
@@ -137,11 +149,20 @@ export default function MemosPage() {
     try {
       setActionLoading("approve");
       setError(null);
-      await memosApi.decideMemo(clientId, memoId, "approve");
-      setNotice("Executive memo approved!");
+      const res = await memosApi.decideMemo(clientId, memoId, "approve");
       const refreshed = await memosApi.getMemo(clientId, memoId);
       setSelectedMemo(refreshed);
       await loadMemos(clientId);
+      setReceipt({
+        title: "Executive Memo Approved",
+        summary: `"${refreshed.title || memoId.slice(0, 8)}" approved (status: ${res.status}). Ready to publish to the Client Portal.`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Memo ID", value: memoId.slice(0, 8) },
+          { label: "New Status", value: res.status },
+        ],
+      });
     } catch (err: any) {
       setError(err?.message || "Approval failed");
     } finally {
@@ -154,17 +175,22 @@ export default function MemosPage() {
     try {
       setActionLoading("feedback");
       setError(null);
-      await memosApi.decideMemo(clientId, selectedMemo.id, feedbackDecision, feedbackText);
-      setNotice(
-        feedbackDecision === "revise"
-          ? "Revision requested on memo."
-          : "Memo rejected."
-      );
+      const res = await memosApi.decideMemo(clientId, selectedMemo.id, feedbackDecision, feedbackText);
       setShowFeedbackModal(false);
       setFeedbackText("");
       const refreshed = await memosApi.getMemo(clientId, selectedMemo.id);
       setSelectedMemo(refreshed);
       await loadMemos(clientId);
+      setReceipt({
+        title: feedbackDecision === "revise" ? "Memo Revision Requested" : "Memo Rejected",
+        summary: `Updated "${refreshed.title || selectedMemo.id.slice(0, 8)}" to status "${res.status}".`,
+        tone: "info",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Decision", value: feedbackDecision },
+          { label: "Status", value: res.status },
+        ],
+      });
     } catch (err: any) {
       setError(err?.message || "Action failed");
     } finally {
@@ -178,10 +204,20 @@ export default function MemosPage() {
       setActionLoading("publish");
       setError(null);
       const res = await memosApi.publishMemo(clientId, memoId);
-      setNotice(`Memo published to client portal! (ID: ${res.memo_id})`);
       const refreshed = await memosApi.getMemo(clientId, memoId);
       setSelectedMemo(refreshed);
       await loadMemos(clientId);
+      setReceipt({
+        title: "Executive Memo Published to Portal",
+        summary: `Published memo "${refreshed.title || res.memo_id.slice(0, 8)}" (${res.status}) to the Client Portal.`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Memo ID", value: res.memo_id.slice(0, 8) },
+          { label: "Status", value: res.status },
+        ],
+        primaryLink: { label: "View Client Portal", href: "/portal" },
+      });
     } catch (err: any) {
       setError(err?.message || "Publish failed");
     } finally {
@@ -198,33 +234,76 @@ export default function MemosPage() {
       const link = document.createElement("a");
       link.href = url;
       const safeTitle = (selectedMemo?.title || "executive-memo").replace(/\s+/g, "_");
-      link.setAttribute("download", `${safeTitle}.md`);
+      const filename = `${safeTitle}.md`;
+      link.setAttribute("download", filename);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setReceipt({
+        clientId,
+        kind: "DRAFT",
+        title: "Exported Memo Markdown",
+        summary: `Downloaded ${filename} (${exported.markdown.length} characters).`,
+        tone: "success",
+      });
     } catch (err: any) {
       setError(err?.message || "Export failed");
     }
   };
 
-  const handleCopyMarkdown = (body: string) => {
-    navigator.clipboard.writeText(body);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopyMarkdown = async (body: string) => {
+    let copiedOk = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(body);
+        copiedOk = true;
+      }
+    } catch {
+      copiedOk = false;
+    }
+    if (!copiedOk && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = body;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copiedOk = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copiedOk = false;
+      }
+    }
+    if (copiedOk) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+      setReceipt({
+        clientId: clientId ?? undefined,
+        kind: "DRAFT",
+        title: "Copied Memo Markdown to Clipboard",
+        summary: `Copied ${body.length} characters of executive memo markdown.`,
+        tone: "success",
+      });
+    } else {
+      setError("Failed to copy memo markdown — clipboard permission was blocked.");
+    }
   };
 
   const metrics = selectedMemo?.metrics;
   const memoBody = selectedMemo?.final_md || selectedMemo?.draft_md || "";
 
   return (
-    <div className="space-y-6">
+    <section id="memos" className="space-y-6">
       {/* Top Title & Generator */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-semibold tracking-tight text-slate-900">
+            <h2 className="text-xl font-semibold tracking-tight text-slate-900">
               Executive Monthly Memos
-            </h1>
+            </h2>
             {client && (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
                 {client.name}
@@ -236,27 +315,20 @@ export default function MemosPage() {
           </p>
         </div>
 
-        <button
-          onClick={handleGenerateMemo}
-          disabled={generating}
-          className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition shadow-sm disabled:opacity-50"
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>{generating ? "Synthesizing 30-Day Memo…" : "Generate New 30-Day Memo"}</span>
-        </button>
+        <ActionButton
+          label={generating ? "Synthesizing 30-Day Memo…" : "Generate 30-Day Executive Memo"}
+          kind="DRAFT"
+          variant="primary"
+          size="sm"
+          busy={generating}
+          icon={<Sparkles className="w-4 h-4" />}
+          whatThisDoes="Synthesizes a 30-day draft memo for review before publishing to the Client Portal."
+          onPreview={clientId ? () => memosApi.previewGenerateMemo(clientId, 30) : undefined}
+          onRun={handleGenerateMemo}
+        />
       </div>
 
-      {notice && (
-        <div className="flex items-center justify-between p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-sm">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <button onClick={() => setNotice(null)} className="text-emerald-600 hover:text-emerald-800">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="flex items-center justify-between p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-sm">
@@ -550,6 +622,6 @@ export default function MemosPage() {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

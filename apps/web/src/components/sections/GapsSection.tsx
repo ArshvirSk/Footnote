@@ -1,17 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
-  Check,
   ChevronDown,
   ChevronRight,
-  RotateCcw,
   TrendingDown,
-  X,
 } from "lucide-react";
-import { gapsApi, getDefaultClientId, type Gap, type GapDetail } from "../../../../lib/api";
-import { formatDate } from "../../../../lib/ui";
+import { fixApi, gapsApi, getDefaultClientId, type Gap, type GapDetail } from "@/lib/api";
+import { formatDate } from "@/lib/ui";
+import ActionButton from "@/components/ActionButton";
+import ActionReceipt, { makeReceiptId, type ReceiptData } from "@/components/ActionReceipt";
 
 const FILTERS = [
   { key: "all", label: "All" },
@@ -128,6 +128,10 @@ export default function GapsPage() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [reasonTarget, setReasonTarget] = useState<{ gap: Gap; mode: "dismissed" | "won" } | null>(null);
+  const [reasonText, setReasonText] = useState("");
+  const [manualToggle, setManualToggle] = useState<Record<string, boolean>>({});
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (cid?: string) => {
@@ -167,18 +171,66 @@ export default function GapsPage() {
     }
   }
 
-  async function setStatus(gap: Gap, status: string) {
+  async function setStatus(gap: Gap, status: string, opts?: { reason?: string; manual_override?: boolean }) {
     if (!clientId) return;
     setBusy(true);
+    setError(null);
     try {
-      const updated = await gapsApi.setStatus(clientId, gap.id, status);
-      setGaps((prev) => prev.map((g) => (g.id === gap.id ? { ...g, status: updated.status } : g)));
-      setDetails((prev) => {
-        const existing = prev[gap.id];
-        return existing ? { ...prev, [gap.id]: { ...existing, status: updated.status } } : prev;
+      const updated = await fixApi.mark(clientId, `gap:${gap.id}`, {
+        status,
+        reason: opts?.reason,
+        manual_override: opts?.manual_override,
+      });
+      await load(clientId);
+      setReasonTarget(null);
+      setReasonText("");
+      setReceipt({
+        id: makeReceiptId(`gap-mark-${gap.id}`),
+        title:
+          status === "won" && opts?.manual_override
+            ? "Gap Marked as Won (Manual Override)"
+            : `Gap Marked as ${status.replace(/_/g, " ")}`,
+        summary: opts?.reason ? `Recorded reason: ${opts.reason}` : "Gap tracking status updated.",
+        kind: "MARK",
+        tone: "info",
+        clientId,
+        changes: [{ label: gap.prompt_text ?? "Gap", before: updated.before_status, after: updated.after_status }],
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Status update failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyGap(gap: Gap) {
+    if (!clientId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fixApi.verify(clientId, `gap:${gap.id}`);
+      await load(clientId);
+      setReceipt({
+        id: makeReceiptId(`gap-verify-${gap.id}`),
+        title:
+          res.verification_result === "verified_fixed"
+            ? "Gap Proven Won by Collection Runs"
+            : res.verification_result === "regressed"
+              ? "Gap Visibility Regressed"
+              : "Gap Still Present",
+        summary: res.verification_detail,
+        kind: "DO",
+        tone:
+          res.verification_result === "verified_fixed"
+            ? "success"
+            : res.verification_result === "regressed"
+              ? "error"
+              : "partial",
+        clientId,
+        changes: [{ label: gap.prompt_text ?? "Gap", before: res.before_status, after: res.after_status }],
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gap verification failed");
     } finally {
       setBusy(false);
     }
@@ -191,15 +243,23 @@ export default function GapsPage() {
   const visible = filter === "all" ? gaps : gaps.filter((g) => g.status === filter);
 
   return (
-    <div className="space-y-6">
+    <section id="gaps" className="space-y-6">
       <div className="flex justify-between items-end flex-wrap gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Gaps &amp; Slips</h1>
-          <p className="text-slate-600 mt-1">
-            Automatically detected visibility losses and competitor citations, with the raw answers behind each one.
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">Gaps &amp; Slips</h2>
+          <p className="text-slate-600 text-sm mt-0.5">
+            Automatically detected visibility losses and competitor citations. Gaps close as <strong>Won</strong> automatically only when later collection runs show brand visibility.
           </p>
         </div>
+        <Link
+          href="/ops/fix"
+          className="px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 text-xs font-semibold"
+        >
+          Open Unified Fix Queue →
+        </Link>
       </div>
+
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>
@@ -255,15 +315,27 @@ export default function GapsPage() {
                     <td className="px-6 py-4 text-slate-600 whitespace-nowrap">
                       {g.detected_at ? formatDate(g.detected_at) : "—"}
                     </td>
-                    <td className="px-6 py-4">
+                    <td className="px-6 py-4 space-y-1">
                       <span className={`px-2.5 py-1 rounded-full text-xs font-medium border capitalize ${gapStatusClass(g.status)}`}>
                         {g.status.replace("_", " ")}
                       </span>
+                      {g.manual_override && (
+                        <div className="text-[11px] text-amber-700 font-medium">
+                          Manual override{g.manual_override_reason ? `: ${g.manual_override_reason}` : ""}
+                        </div>
+                      )}
+                      {g.ignore_reason && (
+                        <div className="text-[11px] text-slate-500">Reason: {g.ignore_reason}</div>
+                      )}
+                      {g.verification_result && (
+                        <div className="text-[11px] text-slate-600">{g.verification_result.replace(/_/g, " ")}</div>
+                      )}
                     </td>
-                    <td className="px-6 py-4 text-right whitespace-nowrap">
+                    <td className="px-6 py-4 text-right whitespace-nowrap space-x-1.5">
                       <button
+                        type="button"
                         onClick={() => void toggleEvidence(g)}
-                        className="inline-flex items-center text-slate-500 hover:text-slate-800 text-sm font-medium mr-2"
+                        className="inline-flex items-center text-slate-500 hover:text-slate-800 text-sm font-medium mr-1"
                       >
                         {expandedId === g.id ? (
                           <ChevronDown className="w-4 h-4 mr-1" />
@@ -272,47 +344,124 @@ export default function GapsPage() {
                         )}
                         Evidence
                       </button>
+                      {g.prompt_id && (
+                        <ActionButton
+                          label="Verify"
+                          kind="DO"
+                          variant="subtle"
+                          size="xs"
+                          busy={busy}
+                          whatThisDoes="Checks recent collection answers for brand visibility and marks Won automatically only when proved."
+                          onPreview={clientId ? () => fixApi.previewVerify(clientId, `gap:${g.id}`) : undefined}
+                          onRun={() => verifyGap(g)}
+                        />
+                      )}
                       {g.status === "open" && (
-                        <button
-                          onClick={() => void setStatus(g, "in_progress")}
-                          disabled={busy}
-                          className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 text-xs font-medium disabled:opacity-50 mr-1.5"
-                        >
-                          Start
-                        </button>
+                        <ActionButton
+                          label="Mark in progress"
+                          kind="MARK"
+                          variant="subtle"
+                          size="xs"
+                          busy={busy}
+                          whatThisDoes="Updates only the gap status label to in progress."
+                          onRun={() => setStatus(g, "in_progress")}
+                        />
                       )}
                       {(g.status === "open" || g.status === "in_progress") && (
                         <>
                           <button
-                            onClick={() => void setStatus(g, "won")}
+                            type="button"
+                            onClick={() => {
+                              setReasonTarget({ gap: g, mode: "dismissed" });
+                              setReasonText("");
+                            }}
                             disabled={busy}
-                            title="Mark won"
-                            className="p-1.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-50 mr-1"
+                            className="px-2 py-1 rounded border border-slate-200 text-xs text-slate-600 hover:bg-slate-50"
                           >
-                            <Check className="w-3.5 h-3.5" />
+                            Dismiss (reason)
                           </button>
                           <button
-                            onClick={() => void setStatus(g, "dismissed")}
-                            disabled={busy}
-                            title="Dismiss"
-                            className="p-1.5 rounded bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 disabled:opacity-50"
+                            type="button"
+                            onClick={() =>
+                              setManualToggle((prev) => ({ ...prev, [g.id]: !prev[g.id] }))
+                            }
+                            className="text-xs text-slate-400 hover:text-slate-700 underline"
                           >
-                            <X className="w-3.5 h-3.5" />
+                            Override
                           </button>
                         </>
                       )}
                       {(g.status === "won" || g.status === "dismissed") && (
-                        <button
-                          onClick={() => void setStatus(g, "open")}
-                          disabled={busy}
-                          title="Reopen"
-                          className="p-1.5 rounded bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 disabled:opacity-50"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                        </button>
+                        <ActionButton
+                          label="Mark open"
+                          kind="MARK"
+                          variant="subtle"
+                          size="xs"
+                          busy={busy}
+                          whatThisDoes="Reopens this gap back to open."
+                          onRun={() => setStatus(g, "open")}
+                        />
                       )}
                     </td>
                   </tr>
+                  {manualToggle[g.id] && (g.status === "open" || g.status === "in_progress") && (
+                    <tr className="bg-amber-50/60">
+                      <td colSpan={5} className="px-6 py-2.5 text-xs flex items-center justify-between gap-3">
+                        <span className="text-amber-900">
+                          Gaps normally close automatically on proving collection runs. Manual override requires a documented reason:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReasonTarget({ gap: g, mode: "won" });
+                            setReasonText("");
+                          }}
+                          className="px-2.5 py-1 rounded bg-white border border-amber-300 text-amber-900 font-medium"
+                        >
+                          Mark as won (manual override)
+                        </button>
+                      </td>
+                    </tr>
+                  )}
+                  {reasonTarget?.gap.id === g.id && (
+                    <tr className="bg-slate-50">
+                      <td colSpan={5} className="px-6 py-3">
+                        <div className="flex items-center gap-2 text-xs">
+                          <input
+                            type="text"
+                            value={reasonText}
+                            onChange={(e) => setReasonText(e.target.value)}
+                            placeholder={
+                              reasonTarget.mode === "won"
+                                ? "Required manual override reason (min 5 chars)…"
+                                : "Required dismiss reason (min 3 chars)…"
+                            }
+                            className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy || reasonText.trim().length < (reasonTarget.mode === "won" ? 5 : 3)}
+                            onClick={() =>
+                              void setStatus(g, reasonTarget.mode, {
+                                reason: reasonText.trim(),
+                                manual_override: reasonTarget.mode === "won",
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-medium disabled:opacity-40"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReasonTarget(null)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
                   {expandedId === g.id && (
                     <tr className="bg-slate-50/70">
                       <td colSpan={5} className="px-6 py-4">
@@ -337,6 +486,6 @@ export default function GapsPage() {
         Evidence shows the raw collected answers the detector ran on. Statuses move open → in progress → won; dismissed gaps
         keep their history.
       </p>
-    </div>
+    </section>
   );
 }

@@ -36,16 +36,15 @@ import {
   type ClientSummary,
 } from "@/lib/api";
 import { formatDateTime } from "@/lib/ui";
-
-type TabMode = "tasks" | "outreach";
+import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
+import ActionButton from "@/components/ActionButton";
 
 export default function OffSitePage() {
   const [clientId, setClientId] = useState<string | null>(null);
-  const [client, setClient] = useState<ClientSummary | null>(null);
-  const [activeTab, setActiveTab] = useState<TabMode>("tasks");
+  const [, setClient] = useState<ClientSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   // Third-Party Tasks state
   const [tasks, setTasks] = useState<ThirdPartyTask[]>([]);
@@ -144,7 +143,7 @@ export default function OffSitePage() {
     e.preventDefault();
     if (!clientId || !newTaskUrl) return;
     try {
-      await thirdPartyApi.createTask(clientId, {
+      const created = await thirdPartyApi.createTask(clientId, {
         platform: newTaskPlatform,
         target_url: newTaskUrl,
         thread_title: newTaskTitle || undefined,
@@ -154,7 +153,17 @@ export default function OffSitePage() {
       setNewTaskUrl("");
       setNewTaskTitle("");
       setNewTaskContext("");
-      setNotice("Thread task added to board!");
+      setReceipt({
+        title: "Off-Site Thread Task Created",
+        summary: `Queued ${newTaskPlatform} thread "${created.thread_title || created.target_url || created.id.slice(0, 8)}" (status: ${created.status}).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Platform", value: created.platform },
+          { label: "Status", value: created.status },
+          { label: "Task ID", value: created.id.slice(0, 8) },
+        ],
+      });
       await loadTasks(clientId);
     } catch (err: any) {
       setError(err?.message || "Failed to create task");
@@ -167,7 +176,17 @@ export default function OffSitePage() {
       setDraftingTaskId(task.id);
       setError(null);
       const res = await thirdPartyApi.draftResponse(clientId, task.id);
-      setNotice("AI value-first response draft generated!");
+      setReceipt({
+        title: "Value-First Thread Reply Drafted",
+        summary: `Generated draft response for "${task.thread_title || task.target_url || task.id.slice(0, 8)}" (${res.draft.length} chars).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Platform", value: task.platform },
+          { label: "Characters", value: String(res.draft.length) },
+          { label: "Task ID", value: task.id.slice(0, 8) },
+        ],
+      });
       const updated = { ...task, draft: res.draft, status: "drafting" };
       setSelectedTask(updated);
       await loadTasks(clientId);
@@ -181,11 +200,20 @@ export default function OffSitePage() {
   const handleMarkAsPosted = async (task: ThirdPartyTask) => {
     if (!clientId) return;
     try {
-      await thirdPartyApi.updateTask(clientId, task.id, {
+      const updated = await thirdPartyApi.updateTask(clientId, task.id, {
         status: "posted",
         posted_url: postedUrlInput || task.target_url || undefined,
       });
-      setNotice("Task marked as live & verified!");
+      setReceipt({
+        title: "Thread Contribution Marked Posted",
+        summary: `Recorded posted thread for "${task.thread_title || updated.target_url || task.id.slice(0, 8)}".`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Platform", value: updated.platform },
+          { label: "Status", value: updated.status },
+        ],
+      });
       setSelectedTask(null);
       setPostedUrlInput("");
       await loadTasks(clientId);
@@ -194,11 +222,19 @@ export default function OffSitePage() {
     }
   };
 
-  const handleDeleteTask = async (taskId: string) => {
-    if (!clientId || !confirm("Delete this thread task?")) return;
+  const handleDeleteTask = async (task: ThirdPartyTask) => {
+    if (!clientId) return;
     try {
-      await thirdPartyApi.deleteTask(clientId, taskId);
-      if (selectedTask?.id === taskId) setSelectedTask(null);
+      await thirdPartyApi.deleteTask(clientId, task.id);
+      if (selectedTask?.id === task.id) setSelectedTask(null);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: "Off-Site Thread Task Deleted",
+        summary: `Deleted ${task.platform} thread task "${task.thread_title || task.target_url || task.id.slice(0, 8)}".`,
+        tone: "info",
+        changes: [{ label: task.platform, before: task.status, after: "deleted" }],
+      });
       await loadTasks(clientId);
     } catch (err: any) {
       setError(err?.message || "Failed to delete task");
@@ -212,7 +248,20 @@ export default function OffSitePage() {
       setDiscovering(true);
       setError(null);
       const res = await outreachApi.discoverTargets(clientId, 30, 1);
-      setNotice(`Discovered ${res.targets_created} new high-authority AI citation domains!`);
+      const domains = res.top_domains.slice(0, 5).map((d) => String(d.domain || d.domain_name || JSON.stringify(d)));
+      setReceipt({
+        title: "AI Citation Domains Discovered",
+        summary: `Scanned recent answers: found ${res.targets_found} high-authority domain(s) and created ${res.targets_created} new outreach target(s).`,
+        tone: res.targets_created > 0 ? "success" : "info",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Found", value: String(res.targets_found) },
+          { label: "Created", value: String(res.targets_created) },
+          { label: "Lookback", value: "30 days" },
+        ],
+        itemsTitle: domains.length > 0 ? "Top discovered citation domains" : undefined,
+        items: domains.length > 0 ? domains : undefined,
+      });
       await loadTargets(clientId);
     } catch (err: any) {
       setError(err?.message || "Discovery failed");
@@ -236,8 +285,18 @@ export default function OffSitePage() {
     try {
       setDraftingTargetId(targetId);
       setError(null);
-      await outreachApi.draftPitch(clientId, targetId, pitchType);
-      setNotice("Personalized pitch drafted and enqueued for review!");
+      const msg = await outreachApi.draftPitch(clientId, targetId, pitchType);
+      setReceipt({
+        title: "Outreach Pitch Drafted for Review",
+        summary: `Drafted ${pitchType.replace(/_/g, " ")} pitch (ID: ${msg.id.slice(0, 8)}, approval: ${msg.approval_status ?? "pending"}) awaiting review.`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Message ID", value: msg.id.slice(0, 8) },
+          { label: "Pitch Type", value: pitchType.replace(/_/g, " ") },
+          { label: "Status", value: msg.approval_status ?? "pending" },
+        ],
+      });
       await loadTargets(clientId);
       if (selectedTarget?.id === targetId) {
         await handleViewTarget(targetId);
@@ -255,7 +314,17 @@ export default function OffSitePage() {
       setDispatchingId(messageId);
       setError(null);
       const res = await outreachApi.dispatchMessage(clientId, messageId);
-      setNotice(`Message dispatched successfully! (${res.detail})`);
+      setReceipt({
+        title: "Outreach Pitch Dispatched",
+        summary: `${res.detail} (Message ID: ${res.message_id.slice(0, 8)}, status: ${res.status}).`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        metrics: [
+          { label: "Message ID", value: res.message_id.slice(0, 8) },
+          { label: "Status", value: res.status },
+          { label: "Sent At", value: res.sent_at ? formatDateTime(res.sent_at) : "now" },
+        ],
+      });
       if (selectedTarget) {
         await handleViewTarget(selectedTarget.id);
       }
@@ -267,76 +336,49 @@ export default function OffSitePage() {
     }
   };
 
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const copyToClipboard = async (text: string, id: string) => {
+    let copiedOk = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copiedOk = true;
+      }
+    } catch {
+      copiedOk = false;
+    }
+    if (!copiedOk && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copiedOk = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copiedOk = false;
+      }
+    }
+    if (copiedOk) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+      setReceipt({
+        clientId: clientId ?? undefined,
+        kind: "DRAFT",
+        title: "Copied Outreach Draft to Clipboard",
+        summary: `Copied ${text.length} characters ready to paste into your email client or publisher portal.`,
+        tone: "success",
+      });
+    } else {
+      setError("Clipboard access was blocked by the browser. Copy the text manually.");
+    }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Top Title & Sub-tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-semibold tracking-tight text-slate-900">
-              Off-Site Authority & PR
-            </h1>
-            {client && (
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                {client.name}
-              </span>
-            )}
-          </div>
-          <p className="text-slate-600 mt-1 text-sm">
-            Influence frontier LLM weights via high-authority community platforms & gated digital PR outreach.
-          </p>
-        </div>
-
-        {/* Tab switchers */}
-        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-sm">
-          <button
-            onClick={() => setActiveTab("tasks")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition ${
-              activeTab === "tasks"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <MessageSquare className="w-4 h-4 text-blue-600" />
-            <span>Third-Party Board</span>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-              {tasks.length}
-            </span>
-          </button>
-          <button
-            onClick={() => setActiveTab("outreach")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition ${
-              activeTab === "outreach"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <Share2 className="w-4 h-4 text-purple-600" />
-            <span>Digital PR Outreach</span>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-              {targets.length}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {notice && (
-        <div className="flex items-center justify-between p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-sm">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <button onClick={() => setNotice(null)} className="text-emerald-600 hover:text-emerald-800">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+    <div className="space-y-8">
+      <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
       {error && (
         <div className="flex items-center justify-between p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-sm">
@@ -350,9 +392,14 @@ export default function OffSitePage() {
         </div>
       )}
 
-      {/* TAB 1: THIRD-PARTY TASK BOARD */}
-      {activeTab === "tasks" && (
-        <div className="space-y-6">
+      {/* SECTION 1: OFF-SITE THREADS */}
+      <section id="offsite" className="space-y-4">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">Off-Site Community Threads ({tasks.length})</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Track Reddit, Quora, and Hacker News discussions cited by AI engines and draft value-first replies.
+          </p>
+        </div>
           {/* Controls Bar */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
             <div className="flex items-center gap-3 w-full sm:w-auto">
@@ -468,15 +515,18 @@ export default function OffSitePage() {
                     )}
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                    <button
-                      onClick={() => handleDraftResponse(task)}
-                      disabled={draftingTaskId === task.id}
-                      className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-medium transition disabled:opacity-50"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                      <span>{draftingTaskId === task.id ? "Drafting…" : task.draft ? "Re-Draft" : "AI Draft"}</span>
-                    </button>
+                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                    <ActionButton
+                      label={draftingTaskId === task.id ? "Drafting…" : task.draft ? "Re-Draft Reply" : "Draft Reply"}
+                      kind="DRAFT"
+                      variant="soft"
+                      size="xs"
+                      busy={draftingTaskId === task.id}
+                      icon={<Sparkles className="w-3.5 h-3.5 text-blue-600" />}
+                      whatThisDoes="Generates a value-first community reply draft grounded in Brand Profile proof points. Never posts automatically."
+                      onPreview={clientId ? () => thirdPartyApi.previewDraftResponse(clientId, task.id) : undefined}
+                      onRun={() => handleDraftResponse(task)}
+                    />
 
                     {task.draft && (
                       <button
@@ -487,24 +537,43 @@ export default function OffSitePage() {
                       </button>
                     )}
 
-                    <button
-                      onClick={() => handleDeleteTask(task.id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 transition rounded"
-                      title="Delete task"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <ActionButton
+                      label="Delete"
+                      kind="DO"
+                      variant="danger"
+                      size="xs"
+                      showKindBadge={false}
+                      icon={<Trash2 className="w-3.5 h-3.5" />}
+                      onPreview={() => ({
+                        dry_run: true,
+                        action_key: "third_party.delete",
+                        title: `Delete ${task.platform} thread task`,
+                        kind: "DO",
+                        summary: `Removes "${task.thread_title || task.target_url || "thread task"}" from the off-site board.`,
+                        what_will_happen: ["Permanently delete this third_party_tasks row."],
+                        what_will_not_change: ["Nothing already posted to external forums is touched."],
+                        counts: { platform: task.platform, status: task.status },
+                        estimated_api_calls: 0,
+                        estimated_cost_usd: 0,
+                        estimated_seconds: 1,
+                        publishes_externally: false,
+                        reversible: false,
+                        reversibility_note: "Deleted task must be re-added manually.",
+                      })}
+                      onRun={() => handleDeleteTask(task)}
+                    />
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
-      )}
+      </section>
 
-      {/* TAB 2: DIGITAL PR & OUTREACH */}
-      {activeTab === "outreach" && (
-        <div className="space-y-6">
+      {/* SECTION 2: DIGITAL PR & OUTREACH */}
+      <section id="outreach" className="space-y-6 pt-4 border-t border-slate-200">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">Digital PR Citation Outreach ({targets.length})</h2>
+        </div>
           {/* Header Action Bar */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
             <div>
@@ -514,14 +583,17 @@ export default function OffSitePage() {
               </p>
             </div>
 
-            <button
-              onClick={handleDiscoverTargets}
-              disabled={discovering}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-sm font-medium transition shadow-sm disabled:opacity-50"
-            >
-              <Search className="w-4 h-4" />
-              <span>{discovering ? "Mining AI Citations…" : "Discover Citation Targets"}</span>
-            </button>
+            <ActionButton
+              label={discovering ? "Mining AI Citations…" : "Discover Citation Targets"}
+              kind="DO"
+              variant="primary"
+              size="sm"
+              busy={discovering}
+              icon={<Search className="w-4 h-4" />}
+              whatThisDoes="Scans last 30 days of collected AI citations for high-authority non-brand domains."
+              onPreview={clientId ? () => outreachApi.previewDiscoverTargets(clientId, 30, 1) : undefined}
+              onRun={handleDiscoverTargets}
+            />
           </div>
 
           {/* Hard Approval Gate Reminder Banner */}
@@ -608,14 +680,17 @@ export default function OffSitePage() {
                         >
                           View Target
                         </button>
-                        <button
-                          onClick={() => handleDraftPitch(target.id)}
-                          disabled={draftingTargetId === target.id}
-                          className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-xs font-medium transition disabled:opacity-50 inline-flex items-center gap-1"
-                        >
-                          <Sparkles className="w-3 h-3 text-purple-600" />
-                          <span>{draftingTargetId === target.id ? "Drafting…" : "Draft Pitch"}</span>
-                        </button>
+                        <ActionButton
+                          label={draftingTargetId === target.id ? "Drafting…" : "Draft Pitch"}
+                          kind="DRAFT"
+                          variant="soft"
+                          size="xs"
+                          busy={draftingTargetId === target.id}
+                          icon={<Sparkles className="w-3 h-3" />}
+                          whatThisDoes="Generates a pitch draft queued for human approval. Does not send email."
+                          onPreview={clientId ? () => outreachApi.previewDraftPitch(clientId, target.id, pitchType) : undefined}
+                          onRun={() => handleDraftPitch(target.id)}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -623,8 +698,7 @@ export default function OffSitePage() {
               </table>
             </div>
           )}
-        </div>
-      )}
+      </section>
 
       {/* MODAL 1: Add New Third-Party Task */}
       {showNewTaskModal && (
@@ -891,14 +965,17 @@ export default function OffSitePage() {
 
                         {/* Dispatch Button with Hard Approval Gate Check */}
                         {msg.approval_status === "approved" && !msg.sent_at && (
-                          <button
-                            onClick={() => handleDispatchMessage(msg.id)}
-                            disabled={dispatchingId === msg.id}
-                            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-medium transition inline-flex items-center gap-1"
-                          >
-                            <Send className="w-3 h-3" />
-                            <span>{dispatchingId === msg.id ? "Sending…" : "Dispatch Pitch"}</span>
-                          </button>
+                          <ActionButton
+                            label={dispatchingId === msg.id ? "Sending…" : "Dispatch Pitch"}
+                            kind="DO"
+                            variant="primary"
+                            size="xs"
+                            busy={dispatchingId === msg.id}
+                            icon={<Send className="w-3 h-3" />}
+                            whatThisDoes="Dispatches the editor-approved outreach pitch externally."
+                            onPreview={clientId ? () => outreachApi.previewDispatchMessage(clientId, msg.id) : undefined}
+                            onRun={() => handleDispatchMessage(msg.id)}
+                          />
                         )}
 
                         {msg.approval_status !== "approved" && !msg.sent_at && (

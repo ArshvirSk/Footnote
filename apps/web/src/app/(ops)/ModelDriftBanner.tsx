@@ -51,7 +51,7 @@ export default function ModelDriftBanner() {
       </div>
       <div className="flex items-center gap-3">
         <Link
-          href="/ops/admin"
+          href="/ops/settings#engines"
           className="font-medium text-amber-950 hover:text-amber-800 underline underline-offset-2 flex items-center gap-1"
         >
           Calibrate & Re-baseline <ArrowRight className="w-3 h-3" />

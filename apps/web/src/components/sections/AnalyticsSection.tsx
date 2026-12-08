@@ -54,6 +54,8 @@ import {
   type TopSearchQuery,
 } from "@/lib/api";
 import { formatDateTime } from "@/lib/ui";
+import ActionButton from "@/components/ActionButton";
+import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
 
 const TIME_RANGES = [
   { label: "Last 7 Days", days: 7 },
@@ -76,7 +78,7 @@ export default function AnalyticsPage() {
   const [aiReferrals, setAiReferrals] = useState<AIReferrerBreakdown[]>([]);
   const [searchQueries, setSearchQueries] = useState<TopSearchQuery[]>([]);
   const [syncingSearch, setSyncingSearch] = useState<boolean>(false);
-  const [syncSuccessMsg, setSyncSuccessMsg] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,10 +125,29 @@ export default function AnalyticsPage() {
     if (!clientId) return;
     try {
       setSyncingSearch(true);
-      setSyncSuccessMsg(null);
-      await searchAnalyticsApi.syncNow(clientId, 14);
-      setSyncSuccessMsg("GSC & GA4 analytics synchronized successfully.");
+      const res = await searchAnalyticsApi.syncNow(clientId, 14);
       await loadData(clientId, days);
+      const synthetic = res.is_synthetic ?? searchSummary?.is_synthetic ?? true;
+      const dateWindow =
+        res.date_from && res.date_to
+          ? `${res.date_from} to ${res.date_to} (${res.synced_days} days)`
+          : `${res.synced_days} days`;
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: "Search Console & GA4 Sync Completed",
+        summary: `Synced ${res.total_rows_synced ?? res.synced_days} row(s) across ${dateWindow} (${synthetic ? "Synthetic Demo Data" : "Live Connected Data"}).`,
+        tone: synthetic ? "info" : "success",
+        metrics: [
+          { label: "Date Window", value: dateWindow },
+          { label: "GSC Rows Synced", value: String(res.gsc_rows_synced ?? 0) },
+          { label: "GA4 Rows Synced", value: String(res.ga4_rows_synced ?? 0) },
+          { label: "Data Source", value: synthetic ? "Synthetic Demo (Not Connected)" : "Live Connected" },
+        ],
+        notChanged: [
+          "Tracked AI prompts and LLM answers were not modified.",
+        ],
+      });
     } catch (err: any) {
       setError(err?.message || "Failed to synchronize search data");
     } finally {
@@ -198,14 +219,14 @@ export default function AnalyticsPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <section id="overview" className="space-y-8">
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-semibold tracking-tight text-slate-900">
-              Analytics & Attribution
-            </h1>
+            <h2 className="text-xl font-semibold tracking-tight text-slate-900">
+              Analytics &amp; Attribution
+            </h2>
             {client && (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
                 {client.name}
@@ -274,7 +295,7 @@ export default function AnalyticsPage() {
           </div>
           <div className="text-xs text-slate-500 mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
             <span>Live on web/targets</span>
-            <Link href="/ops/pipeline" className="text-blue-600 hover:underline inline-flex items-center">
+            <Link href="/ops/content#pipeline" className="text-blue-600 hover:underline inline-flex items-center">
               View items <ArrowUpRight className="w-3 h-3 ml-0.5" />
             </Link>
           </div>
@@ -545,7 +566,7 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Won Gaps Proof Table */}
-      <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+      <div id="won-gaps" className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
           <div>
             <h3 className="font-semibold text-slate-900">Verified Closed Gaps & AI Citations Won</h3>
@@ -637,7 +658,7 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Google Search Console & Generative AI Referrals Engine */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 md:p-8 space-y-6">
+      <div id="search" className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 md:p-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
           <div>
             <div className="flex items-center gap-2">
@@ -653,23 +674,21 @@ export default function AnalyticsPage() {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            <button
-              onClick={handleSyncSearch}
-              disabled={syncingSearch}
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg shadow-xs transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingSearch ? "animate-spin" : ""}`} />
-              {syncingSearch ? "Syncing..." : "Sync Search Data"}
-            </button>
+            <ActionButton
+              label={syncingSearch ? "Syncing…" : "Sync 14d Search Data"}
+              kind="DO"
+              variant="primary"
+              size="xs"
+              busy={syncingSearch}
+              icon={<RefreshCw className={`w-3.5 h-3.5 ${syncingSearch ? "animate-spin" : ""}`} />}
+              whatThisDoes="Pulls 14 days of Google Search Console & GA4 telemetry (or labelled synthetic demo data when OAuth is unconnected)."
+              onPreview={clientId ? () => searchAnalyticsApi.previewSyncNow(clientId, 14) : undefined}
+              onRun={handleSyncSearch}
+            />
           </div>
         </div>
 
-        {syncSuccessMsg && (
-          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{syncSuccessMsg}</span>
-          </div>
-        )}
+        <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
         {/* Search Performance KPI Grid */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
@@ -823,6 +842,6 @@ export default function AnalyticsPage() {
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
