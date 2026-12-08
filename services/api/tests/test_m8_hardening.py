@@ -36,25 +36,27 @@ def _auth(token: str) -> dict[str, str]:
 
 
 @pytest.fixture(scope="module")
-def setup_test_prompt() -> None:
-    """Ensure a prompt exists for Client A for re-baselining tests."""
+def setup_test_prompt() -> Iterator[None]:
+    """Ensure a prompt exists for Client A for re-baselining tests, and clean up synthetic rows after."""
     conn = psycopg2.connect(get_admin_dsn())
     conn.autocommit = True
-    cur = conn.cursor()
-
-    # Clean prior test model releases
-    cur.execute("DELETE FROM model_release_events WHERE model_label LIKE '%test%'")
-
-    cur.execute(
-        """
-        INSERT INTO prompts (id, client_id, text, engines, is_active, last_baselined_at)
-        VALUES (gen_random_uuid(), %s, 'test prompt for m8 baseline verification', '{chatgpt,gemini,claude}', true, NULL)
-        ON CONFLICT DO NOTHING
-        """,
-        (str(CLIENT_A_ID),),
-    )
-    cur.close()
-    conn.close()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM model_release_events WHERE model_label LIKE '%test%'")
+            cur.execute(
+                """
+                INSERT INTO prompts (id, client_id, text, engines, is_active, last_baselined_at)
+                VALUES (gen_random_uuid(), %s, 'test prompt for m8 baseline verification', '{chatgpt,gemini,claude}', true, NULL)
+                ON CONFLICT DO NOTHING
+                """,
+                (str(CLIENT_A_ID),),
+            )
+        yield
+    finally:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM model_release_events WHERE model_label LIKE '%test%'")
+            cur.execute("DELETE FROM prompts WHERE text = 'test prompt for m8 baseline verification'")
+        conn.close()
 
 
 def test_model_release_detection_and_recording(client: TestClient, setup_test_prompt: None) -> None:
@@ -134,14 +136,23 @@ def test_model_release_rebaseline_by_event_id(client: TestClient) -> None:
     target_event = next(e for e in newly if e["model_label"] == event_model)
     event_id = target_event["id"]
 
-    # 2. Re-baseline for this release event
-    rebase_res = client.post(
-        f"/api/v1/admin/model-releases/{event_id}/rebaseline",
-        headers=auth_header,
-    )
-    assert rebase_res.status_code == 200, rebase_res.text
-    assert rebase_res.json()["status"] == "success"
-    assert rebase_res.json()["engine"] == "claude"
+    try:
+        # 2. Re-baseline for this release event
+        rebase_res = client.post(
+            f"/api/v1/admin/model-releases/{event_id}/rebaseline",
+            headers=auth_header,
+        )
+        assert rebase_res.status_code == 200, rebase_res.text
+        assert rebase_res.json()["status"] == "success"
+        assert rebase_res.json()["engine"] == "claude"
+    finally:
+        conn = psycopg2.connect(get_admin_dsn())
+        conn.autocommit = True
+        try:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM model_release_events WHERE id = %s", (event_id,))
+        finally:
+            conn.close()
 
 
 def test_model_drift_summary_endpoint(client: TestClient) -> None:

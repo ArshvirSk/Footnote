@@ -20,6 +20,8 @@ engine: AsyncEngine = create_async_engine(
     echo=settings.environment == "development",
     pool_size=10,
     max_overflow=20,
+    pool_pre_ping=True,
+    pool_recycle=300,
 )
 
 async_session_factory = async_sessionmaker(

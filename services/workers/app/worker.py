@@ -75,6 +75,7 @@ async def schedule_collection(
     day: str | None = None,
     trigger: str = "cron",
     jitter_seconds: float | None = None,
+    use_mock: bool = False,
 ) -> dict[str, Any]:
     """Create/update the day's batch, insert queued answer rows, fan out jobs.
 
@@ -255,7 +256,7 @@ async def schedule_collection(
             delay = random.uniform(0.0, jitter_seconds) if jitter_seconds else 0.0
             job_id = f"collect:{cid}:{job[2]}:{job[3]}:{day_str}:{job[4]}"
             await ctx["redis"].enqueue_job(
-                "collect_and_parse", *job, _job_id=job_id, _defer_by=delay
+                "collect_and_parse", *job, use_mock=use_mock, _job_id=job_id, _defer_by=delay
             )
             enqueued += 1
             logger.info(
@@ -302,6 +303,7 @@ async def collect_and_parse(
     prompt_text: str,
     geo: str,
     day: str,
+    use_mock: bool = False,
 ) -> None:
     """Collect one scheduled answer row and parse it (retries with backoff)."""
     run_day = date.fromisoformat(day)
@@ -333,7 +335,7 @@ async def collect_and_parse(
     mode = "api"
     start_time = time.time()
     try:
-        adapter = get_adapter(EngineType(engine_val), ctx.get("redis"))
+        adapter = get_adapter(EngineType(engine_val), ctx.get("redis"), force_mock=use_mock)
     except EngineNotConfiguredError as exc:
         error = str(exc)
 

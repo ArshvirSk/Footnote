@@ -70,6 +70,24 @@ def test_storage_unsigned_download_requires_auth(client: TestClient) -> None:
     assert res.status_code == 401
 
 
+def test_api_security_headers_present(client: TestClient) -> None:
+    """API responses set baseline security headers and disable caching on auth routes."""
+    health_res = client.get("/health")
+    assert health_res.status_code == 200
+    assert health_res.headers.get("x-content-type-options") == "nosniff"
+    assert health_res.headers.get("x-frame-options") == "DENY"
+    assert health_res.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+
+    tok = _token(client, "user_a@test.com")
+    me_res = client.get(
+        "/api/v1/auth/me",
+        headers={**_auth(tok), "Origin": "http://localhost:3000"},
+    )
+    assert me_res.status_code == 200
+    assert me_res.headers.get("cache-control") == "no-store"
+    assert me_res.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+
 def test_reports_cross_tenant_isolation(client: TestClient) -> None:
     """Org B operator cannot list or generate reports for Org A's client."""
     tok_b = _token(client, "user_b@test.com")
@@ -205,12 +223,27 @@ def test_onboarding_auto_calibrate_and_edge_telemetry(
     cal = client.post(
         f"/api/v1/clients/{temp_client_id}/onboarding/auto-calibrate",
         headers=_auth(tok),
-        json={"target_prompts": 5, "run_audit": False},
+        json={"target_prompts": 25, "run_audit": False, "run_mock_baseline": False},
     )
     assert cal.status_code == 200, cal.text
     cal_data = cal.json()
     assert cal_data["profile_seeded"] is True
-    assert cal_data["prompts_created"] >= 1
+    assert cal_data["personas_created"] >= 2
+    assert cal_data["prompts_created"] >= 20
+    assert len(cal_data["configured_engines"]) >= 1
+    assert len(cal_data["steps"]) >= 5
+    assert len(cal_data["created_prompts_sample"]) >= 1
+
+    # Simulated baseline run succeeds explicitly without consuming live engine quota
+    sim = client.post(
+        f"/api/v1/clients/{temp_client_id}/collection/run",
+        headers=_auth(tok),
+        json={"mock": True},
+    )
+    assert sim.status_code == 202, sim.text
+    health = client.get(f"/api/v1/clients/{temp_client_id}/collection/health?days=7", headers=_auth(tok))
+    assert health.status_code == 200, health.text
+    assert "configured_engines" in health.json()
 
     # Edge bot-hit rejects when token unset or wrong, succeeds when configured
     monkeypatch.setattr(settings, "edge_service_token", "test-edge-secret")

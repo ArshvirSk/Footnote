@@ -71,7 +71,7 @@ class InProcessQueue:
         async def _run() -> Any:
             if delay > 0:
                 await asyncio.sleep(delay)
-            return await func(ctx, *args)
+            return await func(ctx, *args, **kwargs)
 
         self._tasks.append(asyncio.create_task(_run()))
 
