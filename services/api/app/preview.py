@@ -60,7 +60,12 @@ async def engine_availability_status(
     *,
     client_id: UUID | None = None,
 ) -> tuple[set[str], dict[str, str]]:
-    """Classify each requested engine as available or unavailable (missing key / no credits)."""
+    """Classify each requested engine as available or unavailable (missing key / no credits).
+
+    Does NOT infer 'no credits' from stale failed answers alone: relies on explicit
+    ``engine_health_probes`` results and automatically recovers whenever a newer
+    probe ('ok') OR a newer real non-mock succeeded answer exists after the failed probe.
+    """
     live_configured = set(configured_live_engines())
     unavailable: dict[str, str] = {}
     to_check_db: list[str] = []
@@ -72,27 +77,45 @@ async def engine_availability_status(
             to_check_db.append(eng)
 
     if to_check_db:
-        client_filter = "client_id = :cid AND " if client_id is not None else ""
-        params: dict[str, Any] = {"engines": to_check_db}
-        if client_id is not None:
-            params["cid"] = str(client_id)
-        rows = (
+        probes = (
             await db.execute(
                 text(
-                    f"SELECT DISTINCT ON (engine) engine::text AS eng, status::text AS st, error "
-                    f"FROM answers "
-                    f"WHERE {client_filter}engine::text = ANY(:engines) "
-                    f"  AND status IN ('succeeded', 'failed') "
-                    f"  AND COALESCE(model_label, '') NOT LIKE '%-mock' "
-                    f"  AND COALESCE((raw_json->>'mock')::boolean, false) = false "
-                    f"ORDER BY engine, collected_at DESC NULLS LAST, run_day DESC NULLS LAST, id DESC"
+                    "SELECT DISTINCT ON (engine) engine, status, probed_at "
+                    "FROM engine_health_probes "
+                    "WHERE engine = ANY(:engines) "
+                    "ORDER BY engine, probed_at DESC, id DESC"
                 ),
-                params,
+                {"engines": to_check_db},
             )
         ).all()
-        for r in rows:
-            if r.st == "failed" and _is_credit_exhausted_error(r.error):
-                unavailable[str(r.eng)] = "no credits"
+        probe_by_eng = {str(r.engine): r for r in probes}
+
+        succ_rows = (
+            await db.execute(
+                text(
+                    "SELECT DISTINCT ON (a.engine) a.engine::text AS eng, a.collected_at "
+                    "FROM answers a "
+                    "WHERE a.engine::text = ANY(:engines) "
+                    "  AND a.status = 'succeeded' "
+                    "  AND COALESCE(a.model_label, '') NOT LIKE '%-mock' "
+                    "  AND COALESCE((a.raw_json->>'mock')::boolean, false) = false "
+                    "  AND a.collected_at IS NOT NULL "
+                    "ORDER BY a.engine, a.collected_at DESC, a.id DESC"
+                ),
+                {"engines": to_check_db},
+            )
+        ).all()
+        succ_by_eng = {str(r.eng): r.collected_at for r in succ_rows}
+
+        for eng in to_check_db:
+            pr = probe_by_eng.get(eng)
+            if pr is None or pr.status != "no_credits":
+                continue
+            last_succ = succ_by_eng.get(eng)
+            if last_succ is not None and pr.probed_at is not None and last_succ > pr.probed_at:
+                # Automatically recovered by a newer real succeeded answer
+                continue
+            unavailable[eng] = "no credits"
 
         # gemini and google_aio share the same billing account when configured with the same API key
         if (
@@ -106,6 +129,62 @@ async def engine_availability_status(
 
     available = {str(e) for e in engines if str(e) not in unavailable}
     return available, unavailable
+
+
+async def preview_engine_check(db: AsyncSession, client_id: UUID) -> ActionPreviewPayload:
+    """Dry-run preview for the minimal live 'Engine check' DO action."""
+    row = (
+        await db.execute(
+            text("SELECT name FROM clients WHERE id = :cid"),
+            {"cid": str(client_id)},
+        )
+    ).mappings().first()
+    if not row:
+        raise ValueError("Client not found")
+
+    configured = configured_live_engines()
+    all_engines = ["chatgpt", "gemini", "google_aio", "perplexity", "grok", "claude"]
+    missing = [e for e in all_engines if e not in configured]
+    prices = settings.engine_price_per_call_usd
+    est_cost = round(sum(prices.get(e, settings.engine_price_chatgpt_usd) for e in configured), 4)
+
+    return ActionPreviewPayload(
+        dry_run=True,
+        action_key="collection.engine_check",
+        title=f"Check {len(configured)} configured live engine(s) for {row['name']}",
+        kind="DO",
+        summary=f"Makes 1 minimal live API call ('Reply with OK.') per configured engine ({len(configured)} total) and updates preview availability.",
+        what_will_happen=[
+            (
+                f"Send 1 minimal live probe call to: {', '.join(configured)}."
+                if configured
+                else "No configured API keys found; 0 live probe calls will be made."
+            ),
+            "Record status (ok / no_credits / error), latency, and timestamp in engine_health_probes.",
+            "Record an Engine Check receipt in server-side audit history.",
+        ],
+        what_will_not_change=[
+            "Will NOT schedule collection batches, create prompt answers, or alter daily_metrics.",
+            "Will NOT fall back to simulated (-mock) responses.",
+        ],
+        counts={
+            "configured_engines": len(configured),
+            "probes_to_run": len(configured),
+            "missing_key_engines": len(missing),
+        },
+        estimated_api_calls=len(configured),
+        estimated_cost_usd=est_cost,
+        estimated_seconds=max(2, len(configured) * 2),
+        publishes_externally=False,
+        reversible=True,
+        reversibility_note="Probe results update availability status cleanly; future runs or checks overwrite state.",
+        unavailable_engines=[f"{e}: will not run (missing key)" for e in missing],
+        warnings=(
+            [f"Will not check (missing key): {', '.join(missing)}."]
+            if missing
+            else []
+        ),
+    )
 
 
 def configured_live_engines() -> list[str]:

@@ -29,7 +29,12 @@ from services.api.app.auth import (
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
-from services.api.app.preview import preview_collection_run
+from services.api.app.preview import (
+    _is_credit_exhausted_error,
+    configured_live_engines,
+    preview_collection_run,
+    preview_engine_check,
+)
 from services.api.app.schemas import EngineType
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -89,6 +94,143 @@ class RunNowResponse(BaseModel):
     enqueued: int
     skipped_cap: int
     answers: list[ScheduledAnswer]
+
+
+class EngineProbeItem(BaseModel):
+    engine: str
+    status: str  # ok | no_credits | missing_key | error
+    available: bool
+    model_label: str | None = None
+    error: str | None = None
+    latency_ms: int | None = None
+    probed_at: str
+
+
+class EngineCheckResponse(BaseModel):
+    checked_at: str
+    results: list[EngineProbeItem]
+    available_engines: list[str]
+    unavailable_engines: list[str]
+    estimated_cost_usd: float
+
+
+@router.post("/collection/engine-check", response_model=EngineCheckResponse)
+async def run_engine_check(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    dry_run: bool = False,
+) -> EngineCheckResponse | JSONResponse:
+    """Make one minimal live call per configured engine, persist probe status, and record a receipt."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    if dry_run:
+        try:
+            preview = await preview_engine_check(db, client_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
+
+    import time
+
+    import httpx
+    from services.api.app.config import settings
+    from services.workers.app.adapters import EngineNotConfiguredError, get_adapter
+
+    all_engines = ["chatgpt", "gemini", "google_aio", "perplexity", "grok", "claude"]
+    configured = set(configured_live_engines())
+    prices = settings.engine_price_per_call_usd
+    results: list[EngineProbeItem] = []
+    est_cost = 0.0
+
+    for eng in all_engines:
+        if eng not in configured:
+            results.append(
+                EngineProbeItem(
+                    engine=eng,
+                    status="missing_key",
+                    available=False,
+                    error="API key not configured",
+                    probed_at=datetime.now(UTC).isoformat(),
+                )
+            )
+            continue
+
+        t0 = time.monotonic()
+        probe_status = "ok"
+        model_label: str | None = None
+        err_msg: str | None = None
+        try:
+            adapter = get_adapter(EngineType(eng), allow_mock_fallback=False)
+            ans = await adapter.ask("Reply with exactly OK.", geo="IN", run_index=1)
+            model_label = ans.model_label
+            est_cost += prices.get(eng, settings.engine_price_chatgpt_usd)
+        except EngineNotConfiguredError as exc:
+            probe_status = "missing_key"
+            err_msg = str(exc)[:300]
+        except httpx.HTTPStatusError as exc:
+            raw_err = f"HTTP {exc.response.status_code}: {exc.response.text[:260]}"
+            probe_status = "no_credits" if (_is_credit_exhausted_error(raw_err) or exc.response.status_code == 402) else "error"
+            err_msg = raw_err[:300]
+        except Exception as exc:
+            raw_err = str(exc)
+            probe_status = "no_credits" if _is_credit_exhausted_error(raw_err) else "error"
+            err_msg = raw_err[:300]
+
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        row = (
+            await db.execute(
+                text(
+                    "INSERT INTO engine_health_probes (engine, status, model_label, error, latency_ms) "
+                    "VALUES (:eng, :st, :mdl, :err, :lat) RETURNING probed_at"
+                ),
+                {"eng": eng, "st": probe_status, "mdl": model_label, "err": err_msg, "lat": latency_ms},
+            )
+        ).first()
+        probed_ts = row.probed_at.isoformat() if row and row.probed_at else datetime.now(UTC).isoformat()
+        results.append(
+            EngineProbeItem(
+                engine=eng,
+                status=probe_status,
+                available=(probe_status == "ok"),
+                model_label=model_label,
+                error=err_msg,
+                latency_ms=latency_ms,
+                probed_at=probed_ts,
+            )
+        )
+
+    avail = [r.engine for r in results if r.available]
+    unavail = [f"{r.engine} ({r.status})" for r in results if not r.available]
+
+    await record_audit_event(
+        db,
+        org_id=user.org_id,
+        actor=user.user_id,
+        action="collection.engine_check",
+        entity="engine_health_probes",
+        entity_id=client_id,
+        meta={
+            "client_id": str(client_id),
+            "counts": {
+                "probed": len(configured),
+                "available": len(avail),
+                "unavailable": len(unavail),
+            },
+            "cost_usd": round(est_cost, 4),
+            "results": [r.model_dump() for r in results],
+        },
+    )
+    await db.commit()
+
+    return EngineCheckResponse(
+        checked_at=datetime.now(UTC).isoformat(),
+        results=results,
+        available_engines=avail,
+        unavailable_engines=unavail,
+        estimated_cost_usd=round(est_cost, 4),
+    )
 
 
 @router.post("/collection/run", response_model=RunNowResponse, status_code=status.HTTP_202_ACCEPTED)

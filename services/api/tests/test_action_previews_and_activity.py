@@ -271,17 +271,22 @@ def test_collection_preview_counts_only_available_engines_and_lists_unavailable(
         assert pr.status_code == 201
         pid = pr.json()["id"]
 
-        # Configure OpenAI + Gemini keys, leave Perplexity missing, and record a 402 no-credits failure on Gemini
+        # Configure OpenAI + Gemini keys, leave Perplexity missing, record a stale failed answer (ignored)
+        # AND an explicit engine_health_probes 'no_credits' probe on Gemini.
         monkeypatch.setattr(settings, "openai_api_key", "sk-test-available")
         monkeypatch.setattr(settings, "gemini_api_key", "gm-test-depleted")
         monkeypatch.setattr(settings, "perplexity_api_key", "")
         with conn.cursor() as cur:
+            cur.execute("SELECT coalesce(max(probed_at), 'epoch'::timestamptz) FROM engine_health_probes")
+            probe_cutoff = cur.fetchone()[0]
             cur.execute(
                 """
                 INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, status, error, collected_at)
-                VALUES (%s, %s, 'gemini', 'api', 99, 'failed',
-                        'HTTP 402: {"error":{"code":402,"message":"Your prepayment credits are depleted","status":"RESOURCE_EXHAUSTED"}}',
-                        now())
+                VALUES (%s, %s, 'chatgpt', 'api', 98, 'failed', 'HTTP 429 credit_balance_exhausted', now() - interval '2 days');
+                INSERT INTO engine_health_probes (engine, status, error, probed_at)
+                VALUES
+                  ('chatgpt', 'ok', NULL, now()),
+                  ('gemini', 'no_credits', 'HTTP 402 prepayment credits depleted', now());
                 """,
                 (cid, pid),
             )
@@ -294,7 +299,8 @@ def test_collection_preview_counts_only_available_engines_and_lists_unavailable(
         assert prev.status_code == 200, prev.text
         data = prev.json()
 
-        # Only chatgpt (k=3 runs) is counted; gemini (no credits) & perplexity (missing key) excluded
+        # Stale failed chatgpt answer does NOT block chatgpt; only chatgpt (k=3 runs) is counted.
+        # gemini (no_credits probe) & perplexity (missing key) are listed separately as unavailable.
         assert data["counts"]["engines"] == 1
         assert data["counts"]["runs_to_queue"] == 3
         assert data["estimated_api_calls"] == 3
@@ -305,5 +311,131 @@ def test_collection_preview_counts_only_available_engines_and_lists_unavailable(
         assert any("Will not run (missing key / no credits)" in w for w in data["warnings"])
     finally:
         with conn.cursor() as cur:
+            cur.execute("DELETE FROM engine_health_probes WHERE probed_at > %s", (probe_cutoff,))
+            cur.execute("DELETE FROM clients WHERE id = %s", (cid,))
+        conn.close()
+
+
+def test_engine_check_action_and_automatic_recovery_after_success(
+    client: TestClient,
+    seed_test_tenants: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Engine check probes live keys, emits a DO receipt, and preview recovers after a probe or run success."""
+    import httpx
+    from services.api.app.config import settings
+    from services.workers.app.adapters import RawAnswer
+
+    headers = _auth_headers(client, "user_a@test.com")
+    res = client.post(
+        "/api/v1/clients",
+        json={"name": "Engine Probe Recovery Co", "primary_domain": "proberecovery.example"},
+        headers=headers,
+    )
+    assert res.status_code == 201
+    cid = res.json()["id"]
+
+    conn = psycopg2.connect(get_admin_dsn())
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT coalesce(max(probed_at), 'epoch'::timestamptz) FROM engine_health_probes")
+        probe_cutoff = cur.fetchone()[0]
+
+    try:
+        pr = client.post(
+            f"/api/v1/clients/{cid}/prompts",
+            headers=headers,
+            json={"text": "Best enterprise compliance platform?", "engines": ["chatgpt"]},
+        )
+        assert pr.status_code == 201
+        pid = pr.json()["id"]
+
+        monkeypatch.setattr(settings, "openai_api_key", "sk-test-probe")
+
+        # 1. Dry-run preview of Engine check
+        chk_prev = client.post(f"/api/v1/clients/{cid}/collection/engine-check?dry_run=true", headers=headers)
+        assert chk_prev.status_code == 200
+        cp = chk_prev.json()
+        assert cp["action_key"] == "collection.engine_check"
+        assert cp["kind"] == "DO"
+        assert cp["counts"]["probes_to_run"] == 1
+
+        # 2. Failed Engine check (HTTP 429 credit_balance_exhausted) marks chatgpt unavailable
+        class _FailAdapter:
+            async def ask(self, prompt_text: str, *, geo: str, run_index: int) -> RawAnswer:
+                req = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+                resp = httpx.Response(429, request=req, text='{"error":{"code":"credit_balance_exhausted"}}')
+                raise httpx.HTTPStatusError("429", request=req, response=resp)
+
+        monkeypatch.setattr("services.workers.app.adapters.get_adapter", lambda eng, allow_mock_fallback=False: _FailAdapter())
+        fail_run = client.post(f"/api/v1/clients/{cid}/collection/engine-check", headers=headers)
+        assert fail_run.status_code == 200
+        fail_body = fail_run.json()
+        cg_fail = next(r for r in fail_body["results"] if r["engine"] == "chatgpt")
+        assert cg_fail["status"] == "no_credits"
+        assert cg_fail["available"] is False
+
+        prev_blocked = client.post(
+            f"/api/v1/clients/{cid}/collection/run?dry_run=true",
+            json={"mock": False},
+            headers=headers,
+        ).json()
+        assert prev_blocked["counts"]["runs_to_queue"] == 0
+        assert any("chatgpt" in u and "no credits" in u for u in prev_blocked["unavailable_engines"])
+
+        # 3. Successful Engine check recovers chatgpt automatically
+        class _OkAdapter:
+            async def ask(self, prompt_text: str, *, geo: str, run_index: int) -> RawAnswer:
+                return RawAnswer(text="OK", citations=[], model_label="gpt-5-search-api", raw_json={"ok": True})
+
+        monkeypatch.setattr("services.workers.app.adapters.get_adapter", lambda eng, allow_mock_fallback=False: _OkAdapter())
+        ok_run = client.post(f"/api/v1/clients/{cid}/collection/engine-check", headers=headers)
+        assert ok_run.status_code == 200
+        cg_ok = next(r for r in ok_run.json()["results"] if r["engine"] == "chatgpt")
+        assert cg_ok["status"] == "ok"
+        assert cg_ok["available"] is True
+
+        prev_recovered = client.post(
+            f"/api/v1/clients/{cid}/collection/run?dry_run=true",
+            json={"mock": False},
+            headers=headers,
+        ).json()
+        assert prev_recovered["counts"]["runs_to_queue"] == 3
+        assert prev_recovered["unavailable_engines"] == []
+
+        # 4. Also recover automatically from a newer real succeeded answer after a no_credits probe
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO engine_health_probes (engine, status, error, probed_at) "
+                "VALUES ('chatgpt', 'no_credits', 'HTTP 429', now() + interval '1 minute')"
+            )
+        prev_down = client.post(
+            f"/api/v1/clients/{cid}/collection/run?dry_run=true",
+            json={"mock": False},
+            headers=headers,
+        ).json()
+        assert prev_down["counts"]["runs_to_queue"] == 0
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, status, model_label, raw_text, raw_json, collected_at)
+                VALUES (%s, %s, 'chatgpt', 'api', 77, 'succeeded', 'gpt-5-search-api', 'Recovered OK', '{}'::jsonb, now() + interval '2 minutes')
+                """,
+                (cid, pid),
+            )
+        prev_auto = client.post(
+            f"/api/v1/clients/{cid}/collection/run?dry_run=true",
+            json={"mock": False},
+            headers=headers,
+        ).json()
+        assert prev_auto["counts"]["runs_to_queue"] == 3
+        assert prev_auto["unavailable_engines"] == []
+
+        act = client.get(f"/api/v1/clients/{cid}/activity", headers=headers).json()
+        assert any("collection.engine_check" in (i.get("summary") or "") for i in act["items"])
+    finally:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM engine_health_probes WHERE probed_at > %s", (probe_cutoff,))
             cur.execute("DELETE FROM clients WHERE id = %s", (cid,))
         conn.close()
