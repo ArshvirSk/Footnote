@@ -49,7 +49,8 @@ def test_signup_verify_login_cookies_csrf_refresh_and_logout_all(
     email = f"owner_{uuid4().hex[:8]}@example.com"
     password = "Correct-Horse-Battery-99!"
 
-    # 1. Sign up (production/test mode never exposes dev_action_url in response)
+    # 1. Sign up (never exposes dev_action_url in production or test mode)
+    monkeypatch.setattr(settings, "environment", "test")
     res = client.post(
         "/api/v1/auth/signup",
         json={"email": email, "password": password, "full_name": "Alex Rivera", "org_name": "Northwind Labs"},
@@ -60,9 +61,12 @@ def test_signup_verify_login_cookies_csrf_refresh_and_logout_all(
     assert signup_body["email_verified"] is False
     assert signup_body["dev_action_url"] is None
 
-    # Even in production, dev_action_url stays hidden
+    # In production, resend-verification & forgot-password also keep dev_action_url hidden
     monkeypatch.setattr(settings, "environment", "production")
     assert settings.effective_cookie_secure is True
+    resend_prod = client.post("/api/v1/auth/resend-verification", json={"email": email})
+    assert resend_prod.status_code == 200
+    assert resend_prod.json()["dev_action_url"] is None
     monkeypatch.setattr(settings, "environment", "test")
 
     # 2. Unverified login is blocked (403)
