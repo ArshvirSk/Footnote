@@ -1,4 +1,4 @@
-<!-- Banner: add docs/banner.png here -->
+![Footnote — SEO + AEO Tracking Platform](docs/banner.png)
 
 # Footnote
 
