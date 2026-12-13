@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     # billing_limits.max_daily_calls can lower/raise it per website).
     collection_jitter_seconds: int = 120
     default_daily_call_cap: int = 2000
+    global_monthly_cost_cap_usd: float = 2500.0
+    cost_alert_threshold_pct: float = 0.80
 
     # Per-engine estimated cost per collection run ($USD) and per agent workflow
     # (used cleanly by dry_run=true ActionPreview calculators; configurable via env).
@@ -125,6 +127,7 @@ class Settings(BaseSettings):
 
     # Sentry (optional)
     sentry_dsn: str = ""
+    sentry_traces_sample_rate: float = 0.05
 
     # Object Storage (S3 / Neon Object Storage / Cloudflare R2 / Local fallback)
     storage_provider: str = "s3"

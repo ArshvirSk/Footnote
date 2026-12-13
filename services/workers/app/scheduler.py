@@ -23,6 +23,7 @@ from arq.connections import RedisSettings
 from services.api.app.config import settings
 from services.api.app.db import engine
 from services.api.app.logging import get_logger, setup_logging
+from services.api.app.observability import init_sentry
 
 logger = get_logger(__name__)
 
@@ -84,6 +85,7 @@ async def dispatch_weekly_digest(ctx: dict[str, Any]) -> dict[str, Any]:
 async def scheduler_startup(ctx: dict[str, Any]) -> None:
     setup_logging(settings.log_level, environment=settings.environment)
     settings.assert_production_safe()
+    init_sentry(with_fastapi=False)
     logger.info("scheduler_started", environment=settings.environment)
 
 

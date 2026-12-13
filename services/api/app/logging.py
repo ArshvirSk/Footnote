@@ -60,18 +60,19 @@ def redact_text(value: str) -> str:
     return cleaned
 
 
-def _redact_value(val: Any, *, key_name: str = "") -> Any:
+def redact_value(val: Any, *, key_name: str = "") -> Any:
+    """Recursively scrub sensitive dict keys and inline secret tokens."""
     k_lower = key_name.lower()
     if k_lower and k_lower not in _SAFE_ALLOW_KEYS and any(tok in k_lower for tok in _SENSITIVE_KEY_TOKENS):
         return "[REDACTED]"
     if isinstance(val, str):
         return redact_text(val)
     if isinstance(val, dict):
-        return {k: _redact_value(v, key_name=str(k)) for k, v in val.items()}
+        return {k: redact_value(v, key_name=str(k)) for k, v in val.items()}
     if isinstance(val, list):
-        return [_redact_value(item, key_name=key_name) for item in val]
+        return [redact_value(item, key_name=key_name) for item in val]
     if isinstance(val, tuple):
-        return tuple(_redact_value(item, key_name=key_name) for item in val)
+        return tuple(redact_value(item, key_name=key_name) for item in val)
     return val
 
 
@@ -86,7 +87,7 @@ def redact_sensitive_processor(
             if isinstance(event_dict[key], str):
                 event_dict[key] = redact_text(event_dict[key])
             continue
-        event_dict[key] = _redact_value(event_dict[key], key_name=str(key))
+        event_dict[key] = redact_value(event_dict[key], key_name=str(key))
     return event_dict
 
 

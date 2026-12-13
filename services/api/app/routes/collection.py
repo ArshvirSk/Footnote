@@ -275,7 +275,35 @@ async def run_collection_now(
             preview = await preview_collection_run(db, client_id, prompt_id=body.prompt_id, mock=body.mock)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        return JSONResponse(status_code=200, content=preview.model_dump())
+        payload = preview.model_dump()
+        if not body.mock:
+            from services.api.app.cost_breaker import evaluate_cost_circuit_breaker
+
+            breaker = await evaluate_cost_circuit_breaker(db, client_id)
+            payload["circuit_breaker"] = breaker.to_dict()
+            if not breaker.allowed and breaker.reason:
+                payload["warnings"] = [*payload.get("warnings", []), breaker.reason]
+        return JSONResponse(status_code=200, content=payload)
+
+    if not body.mock:
+        from services.api.app.cost_breaker import evaluate_cost_circuit_breaker
+
+        breaker = await evaluate_cost_circuit_breaker(db, client_id)
+        if not breaker.allowed:
+            await record_audit_event(
+                db,
+                org_id=user.org_id,
+                actor=user.user_id,
+                action="collection.circuit_breaker_tripped",
+                entity="collection_batch",
+                entity_id=client_id,
+                meta={"client_id": str(client_id), **breaker.to_dict()},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=breaker.reason or "Monthly cost cap reached",
+            )
 
     if body.prompt_id is not None:
         prompt = (

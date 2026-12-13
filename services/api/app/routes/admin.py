@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
+import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from services.api.app.audit_trail import record_audit_event
 from services.api.app.auth import (
@@ -20,6 +22,7 @@ from services.api.app.auth import (
     require_roles,
 )
 from services.api.app.config import settings
+from services.api.app.cost_breaker import DEFAULT_WEBSITE_MONTHLY_CAP_USD, evaluate_cost_circuit_breaker
 from services.api.app.crypto import reencrypt_all_secrets
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
@@ -887,6 +890,295 @@ async def get_spend_analytics(
         by_model=by_model,
         by_client=by_client,
     )
+
+
+async def _get_redis_queue_depth() -> int | None:
+    client = aioredis.from_url(  # type: ignore[no-untyped-call]
+        settings.redis_url,
+        socket_connect_timeout=1.5,
+        socket_timeout=1.5,
+    )
+    try:
+        depth = await asyncio.wait_for(client.zcard("arq:queue"), timeout=1.5)
+        return int(depth or 0)
+    except Exception:
+        return None
+    finally:
+        await client.aclose()
+
+
+@router.get("/metrics")
+async def get_observability_metrics(
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    format: str = Query(default="json", pattern="^(json|prometheus)$"),
+    days: Annotated[int, Query(ge=1, le=90)] = 14,
+) -> Any:
+    """Operational metrics: queue depth, job failures, collection success rate, daily website spend, and alert status."""
+    org_filter = "AND c.org_id = :oid" if user.org_id else ""
+    params: dict[str, Any] = {"days": days}
+    if user.org_id:
+        params["oid"] = str(user.org_id)
+
+    queue_depth_redis = await _get_redis_queue_depth()
+
+    ans_stats = (
+        await db.execute(
+            text(
+                f"""
+                SELECT
+                    COUNT(*) FILTER (WHERE a.status = 'queued') AS queued_answers,
+                    COUNT(*) FILTER (WHERE a.status = 'running') AS running_answers,
+                    COUNT(*) FILTER (WHERE a.status = 'succeeded' AND a.collected_at >= now() - interval '24 hours') AS succeeded_24h,
+                    COUNT(*) FILTER (WHERE a.status = 'failed' AND a.collected_at >= now() - interval '24 hours') AS failed_24h,
+                    COUNT(*) FILTER (WHERE a.status = 'succeeded' AND a.collected_at >= now() - interval '7 days') AS succeeded_7d,
+                    COUNT(*) FILTER (WHERE a.status = 'failed' AND a.collected_at >= now() - interval '7 days') AS failed_7d
+                FROM answers a
+                JOIN clients c ON c.id = a.client_id
+                WHERE 1=1 {org_filter}
+                """
+            ),
+            params,
+        )
+    ).first()
+
+    queued_answers = int(ans_stats.queued_answers or 0) if ans_stats else 0
+    running_answers = int(ans_stats.running_answers or 0) if ans_stats else 0
+    succ_24h = int(ans_stats.succeeded_24h or 0) if ans_stats else 0
+    fail_24h = int(ans_stats.failed_24h or 0) if ans_stats else 0
+    succ_7d = int(ans_stats.succeeded_7d or 0) if ans_stats else 0
+    fail_7d = int(ans_stats.failed_7d or 0) if ans_stats else 0
+
+    tot_24h = succ_24h + fail_24h
+    tot_7d = succ_7d + fail_7d
+    success_rate_24h = round(succ_24h / tot_24h, 4) if tot_24h else None
+    success_rate_7d = round(succ_7d / tot_7d, 4) if tot_7d else None
+    failure_rate_24h = round(fail_24h / tot_24h, 4) if tot_24h else 0.0
+
+    failed_batches_7d = int(
+        (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT COUNT(*)
+                    FROM collection_batches cb
+                    JOIN clients c ON c.id = cb.client_id
+                    WHERE cb.status = 'failed'
+                      AND cb.scheduled_for >= current_date - 6
+                      {org_filter}
+                    """
+                ),
+                params,
+            )
+        ).scalar()
+        or 0
+    )
+
+    # Integration auth failures
+    integration_failures = int(
+        (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT COUNT(*)
+                    FROM integrations i
+                    JOIN clients c ON c.id = i.client_id
+                    WHERE (i.status = 'error' OR i.auth_status IN ('error', 'reconnect_required', 'permission_denied', 'api_not_enabled'))
+                      {org_filter}
+                    """
+                ),
+                params,
+            )
+        ).scalar()
+        or 0
+    )
+
+    # Daily LLM + live collection spend per website
+    prices = settings.engine_price_per_call_usd
+    agent_daily = (
+        await db.execute(
+            text(
+                f"""
+                SELECT DATE(ar.started_at AT TIME ZONE 'UTC') AS day,
+                       c.id AS client_id,
+                       c.name AS client_name,
+                       COALESCE(SUM(ar.cost_usd), 0) AS agent_spend
+                FROM agent_runs ar
+                JOIN clients c ON c.id = ar.client_id
+                WHERE ar.started_at >= current_date - (:days - 1)
+                  {org_filter}
+                GROUP BY 1, 2, 3
+                """
+            ),
+            params,
+        )
+    ).all()
+
+    col_daily = (
+        await db.execute(
+            text(
+                f"""
+                SELECT COALESCE(a.run_day, DATE(a.collected_at AT TIME ZONE 'UTC')) AS day,
+                       c.id AS client_id,
+                       c.name AS client_name,
+                       a.engine::text AS engine,
+                       COUNT(*) AS runs
+                FROM answers a
+                JOIN clients c ON c.id = a.client_id
+                WHERE a.status = 'succeeded'
+                  AND a.mode = 'api'
+                  AND COALESCE(a.raw_json->>'mock', 'false') <> 'true'
+                  AND COALESCE(a.run_day, DATE(a.collected_at AT TIME ZONE 'UTC')) >= current_date - (:days - 1)
+                  {org_filter}
+                GROUP BY 1, 2, 3, 4
+                """
+            ),
+            params,
+        )
+    ).all()
+
+    daily_map: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in agent_daily:
+        d_str = r.day.isoformat()
+        cid_str = str(r.client_id)
+        entry = daily_map.setdefault(
+            (d_str, cid_str),
+            {"day": d_str, "client_id": cid_str, "client_name": r.client_name, "agent_spend_usd": 0.0, "collection_spend_usd": 0.0},
+        )
+        entry["agent_spend_usd"] = round(float(r.agent_spend or 0.0), 4)
+
+    for r in col_daily:
+        d_str = r.day.isoformat()
+        cid_str = str(r.client_id)
+        entry = daily_map.setdefault(
+            (d_str, cid_str),
+            {"day": d_str, "client_id": cid_str, "client_name": r.client_name, "agent_spend_usd": 0.0, "collection_spend_usd": 0.0},
+        )
+        est = int(r.runs or 0) * float(prices.get(str(r.engine), 0.005))
+        entry["collection_spend_usd"] = round(entry["collection_spend_usd"] + est, 4)
+
+    spend_per_website_per_day = []
+    for entry in sorted(daily_map.values(), key=lambda x: (x["day"], x["client_name"]), reverse=True):
+        entry["total_spend_usd"] = round(entry["agent_spend_usd"] + entry["collection_spend_usd"], 4)
+        spend_per_website_per_day.append(entry)
+
+    # Monthly cap status (check org clients against caps)
+    client_rows = (
+        await db.execute(
+            text(f"SELECT c.id, c.name, c.settings FROM clients c WHERE c.is_demo = false {org_filter}"),
+            params,
+        )
+    ).all()
+    global_monthly_spend = 0.0
+    near_cap_clients: list[dict[str, Any]] = []
+    alert_pct = float(settings.cost_alert_threshold_pct)
+    for cr in client_rows:
+        st = await evaluate_cost_circuit_breaker(db, cr.id)
+        global_monthly_spend = st.global_monthly_spend_usd
+        ratio = (st.client_monthly_spend_usd / st.client_monthly_cap_usd) if st.client_monthly_cap_usd > 0 else 0.0
+        if ratio >= alert_pct:
+            near_cap_clients.append(
+                {
+                    "client_id": str(cr.id),
+                    "client_name": cr.name,
+                    "spend_usd": round(st.client_monthly_spend_usd, 4),
+                    "cap_usd": round(st.client_monthly_cap_usd, 4),
+                    "ratio": round(ratio, 4),
+                }
+            )
+    if not client_rows:
+        global_monthly_spend = float(
+            (
+                await db.execute(
+                    text("SELECT COALESCE(SUM(cost_usd), 0) FROM agent_runs WHERE started_at >= date_trunc('month', now())")
+                )
+            ).scalar()
+            or 0.0
+        )
+
+    global_cap = float(settings.global_monthly_cost_cap_usd)
+    global_ratio = round(global_monthly_spend / global_cap, 4) if global_cap > 0 else 0.0
+
+    alerts = {
+        "collection_failure_rate": {
+            "triggered": bool(tot_24h >= 5 and failure_rate_24h > 0.20),
+            "value": failure_rate_24h,
+            "threshold": 0.20,
+        },
+        "dead_letter_queue": {
+            "triggered": bool(fail_24h > 0 or failed_batches_7d > 0),
+            "failed_runs_24h": fail_24h,
+            "failed_batches_7d": failed_batches_7d,
+            "threshold": 0,
+        },
+        "spend_near_cap": {
+            "triggered": bool(near_cap_clients or global_ratio >= alert_pct),
+            "global_ratio": global_ratio,
+            "clients_near_cap": near_cap_clients,
+            "threshold": alert_pct,
+        },
+        "integration_auth_failures": {
+            "triggered": bool(integration_failures > 0),
+            "count": integration_failures,
+            "threshold": 0,
+        },
+        "queue_depth_high": {
+            "triggered": bool((queue_depth_redis or queued_answers) > 1000),
+            "queue_depth": queue_depth_redis if queue_depth_redis is not None else queued_answers,
+            "threshold": 1000,
+        },
+    }
+
+    if format == "prometheus":
+        lines = [
+            "# HELP footnote_queue_depth Current Redis Arq queued job count",
+            "# TYPE footnote_queue_depth gauge",
+            f"footnote_queue_depth {queue_depth_redis if queue_depth_redis is not None else queued_answers}",
+            "# HELP footnote_answers_queued Queued answers in DB",
+            "# TYPE footnote_answers_queued gauge",
+            f"footnote_answers_queued {queued_answers}",
+            "# HELP footnote_answers_failed_24h Failed collection runs in last 24h",
+            "# TYPE footnote_answers_failed_24h gauge",
+            f"footnote_answers_failed_24h {fail_24h}",
+            "# HELP footnote_collection_success_rate_24h Collection success ratio in last 24h",
+            "# TYPE footnote_collection_success_rate_24h gauge",
+            f"footnote_collection_success_rate_24h {success_rate_24h if success_rate_24h is not None else 1.0}",
+            "# HELP footnote_global_monthly_spend_usd Global monthly estimated LLM + collection spend",
+            "# TYPE footnote_global_monthly_spend_usd gauge",
+            f"footnote_global_monthly_spend_usd {round(global_monthly_spend, 4)}",
+            "# HELP footnote_integration_auth_failures Integrations currently reporting auth/sync errors",
+            "# TYPE footnote_integration_auth_failures gauge",
+            f"footnote_integration_auth_failures {integration_failures}",
+        ]
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
+
+    return {
+        "queue_depth": {
+            "redis_arq_queue": queue_depth_redis,
+            "db_queued_answers": queued_answers,
+            "db_running_answers": running_answers,
+        },
+        "job_failures": {
+            "failed_answers_24h": fail_24h,
+            "failed_answers_7d": fail_7d,
+            "failed_batches_7d": failed_batches_7d,
+        },
+        "collection_success_rate": {
+            "rate_24h": success_rate_24h,
+            "rate_7d": success_rate_7d,
+            "succeeded_24h": succ_24h,
+            "succeeded_7d": succ_7d,
+        },
+        "llm_spend_per_website_per_day": spend_per_website_per_day,
+        "monthly_cost_status": {
+            "global_monthly_spend_usd": round(global_monthly_spend, 4),
+            "global_monthly_cap_usd": global_cap,
+            "global_ratio": global_ratio,
+            "default_website_cap_usd": DEFAULT_WEBSITE_MONTHLY_CAP_USD,
+        },
+        "integration_auth_failures": integration_failures,
+        "alerts": alerts,
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -30,8 +30,10 @@ import httpx
 from arq import cron
 from arq.connections import RedisSettings
 from services.api.app.config import settings
+from services.api.app.cost_breaker import evaluate_cost_circuit_breaker
 from services.api.app.db import engine
 from services.api.app.logging import get_logger, setup_logging
+from services.api.app.observability import init_sentry
 from services.api.app.schemas import EngineType
 from services.workers.app.adapters import EngineNotConfiguredError, get_adapter
 from services.workers.app.embedder import embed_publication
@@ -121,6 +123,7 @@ async def schedule_collection(
         "already_scheduled": 0,
         "enqueued": 0,
         "skipped_cap": 0,
+        "stopped_clients": [],
         "answers": [],
     }
 
@@ -135,6 +138,40 @@ async def schedule_collection(
         cap = int(billing.get("max_daily_calls", billing.get("max_runs_per_day", settings.default_daily_call_cap)))
 
         async with engine.begin() as conn:
+            if not use_mock:
+                breaker = await evaluate_cost_circuit_breaker(conn, cid)
+                if not breaker.allowed:
+                    logger.warning(
+                        "collection_circuit_breaker_tripped",
+                        client_id=cid,
+                        **breaker.to_dict(),
+                    )
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO collection_batches (id, client_id, scheduled_for, status, started_at, finished_at, stats)
+                            VALUES (:bid, :cid, :day, 'failed', now(), now(), CAST(:stats AS jsonb))
+                            ON CONFLICT (client_id, scheduled_for) DO UPDATE
+                            SET status = 'failed',
+                                finished_at = now(),
+                                stats = collection_batches.stats || EXCLUDED.stats
+                            """
+                        ),
+                        {
+                            "bid": str(uuid4()),
+                            "cid": cid,
+                            "day": today_date,
+                            "stats": json.dumps(
+                                {
+                                    "trigger": trigger,
+                                    "stopped_reason": "monthly_cost_cap_exceeded",
+                                    "circuit_breaker": breaker.to_dict(),
+                                }
+                            ),
+                        },
+                    )
+                    summary["stopped_clients"].append({"client_id": cid, "reason": breaker.reason})
+                    continue
             # Batch row for (client, day).
             await conn.execute(
                 text(
@@ -505,7 +542,8 @@ async def _store_parsed_answer(*, answer_id: str, client_id: str, raw_answer: An
                 text(
                     """
                     UPDATE domains SET domain_type = 'competitor'
-                    WHERE domain_type <> 'owned' AND (domain = :d OR domain LIKE '%.' || :d)
+                    WHERE domain_type NOT IN ('owned', 'competitor')
+                      AND (domain = :d OR domain LIKE '%.' || :d)
                     """
                 ),
                 {"d": cdom},
@@ -986,6 +1024,7 @@ async def run_nightly_rollup(ctx: dict[str, Any]) -> dict[str, str]:
 async def startup(ctx: dict[str, Any]) -> None:
     setup_logging(settings.log_level, environment=settings.environment)
     settings.assert_production_safe()
+    init_sentry(with_fastapi=False)
     logger.info("worker_started", environment=settings.environment)
 
 

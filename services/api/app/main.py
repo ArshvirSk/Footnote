@@ -2,13 +2,16 @@
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
+import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from services.api.app.config import settings
 from services.api.app.db import engine
 from services.api.app.logging import get_logger, setup_logging
+from services.api.app.observability import extract_client_id_from_request_path, init_sentry
 from services.api.app.routes import (
     admin,
     analytics,
@@ -44,10 +47,8 @@ logger = get_logger(__name__)
 
 
 def setup_observability() -> None:
-    """Configure Sentry and OpenTelemetry tracing (stub)."""
-    if settings.environment == "production":
-        # sentry_sdk.init(dsn=settings.sentry_dsn, traces_sample_rate=0.1)
-        # FastAPInstrumentor.instrument_app(app)
+    """Configure Sentry (PII-scrubbed) when SENTRY_DSN is set."""
+    if init_sentry(with_fastapi=True):
         logger.info("observability_initialized")
 
 @asynccontextmanager
@@ -81,52 +82,77 @@ async def add_security_headers(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    """Enforce request size limits and attach security headers (CSP, HSTS, frame-ancestors)."""
-    max_bytes = max(1024, int(settings.max_request_body_bytes))
-    content_length = request.headers.get("content-length")
-    if content_length:
-        try:
-            if int(content_length) > max_bytes:
-                return JSONResponse(status_code=413, content={"detail": "Request payload too large"})
-        except ValueError:
-            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header"})
-
-    elif request.method in ("POST", "PUT", "PATCH"):
-        body = await request.body()
-        if len(body) > max_bytes:
-            return JSONResponse(status_code=413, content={"detail": "Request payload too large"})
+    """Bind request_id/client_id log context, enforce body limits, and attach security headers."""
+    request_id = (request.headers.get("x-request-id") or "").strip() or str(uuid4())
+    client_id_ctx = extract_client_id_from_request_path(
+        request.url.path,
+        request.query_params.get("client_id"),
+    )
+    structlog.contextvars.clear_contextvars()
+    ctx_fields: dict[str, str] = {
+        "request_id": request_id,
+        "http_method": request.method,
+        "http_path": request.url.path,
+    }
+    if client_id_ctx:
+        ctx_fields["client_id"] = client_id_ctx
+    structlog.contextvars.bind_contextvars(**ctx_fields)
 
     try:
-        response = await call_next(request)
-    except Exception:
-        logger.exception("unhandled_request_error", path=request.url.path)
-        response = JSONResponse(
-            status_code=500,
-            content={"detail": "Internal server error"},
-        )
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    if request.url.path.startswith("/feeds/"):
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self' 'unsafe-inline'; img-src 'self' https: data:; frame-ancestors 'none'; base-uri 'self'",
-        )
-    else:
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-        )
-    if (
-        settings.environment.strip().lower() == "production"
-        or request.headers.get("x-forwarded-proto", "").lower() == "https"
-        or request.url.scheme == "https"
-    ):
-        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    if request.url.path.startswith("/api/v1/auth"):
-        response.headers["Cache-Control"] = "no-store"
-    return response
+        max_bytes = max(1024, int(settings.max_request_body_bytes))
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > max_bytes:
+                    resp = JSONResponse(status_code=413, content={"detail": "Request payload too large"})
+                    resp.headers["X-Request-Id"] = request_id
+                    return resp
+            except ValueError:
+                resp = JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header"})
+                resp.headers["X-Request-Id"] = request_id
+                return resp
+
+        elif request.method in ("POST", "PUT", "PATCH"):
+            body = await request.body()
+            if len(body) > max_bytes:
+                resp = JSONResponse(status_code=413, content={"detail": "Request payload too large"})
+                resp.headers["X-Request-Id"] = request_id
+                return resp
+
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception("unhandled_request_error", path=request.url.path)
+            response = JSONResponse(
+                status_code=500,
+                content={"detail": "Internal server error"},
+            )
+        response.headers.setdefault("X-Request-Id", request_id)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if request.url.path.startswith("/feeds/"):
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self' 'unsafe-inline'; img-src 'self' https: data:; frame-ancestors 'none'; base-uri 'self'",
+            )
+        else:
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            )
+        if (
+            settings.environment.strip().lower() == "production"
+            or request.headers.get("x-forwarded-proto", "").lower() == "https"
+            or request.url.scheme == "https"
+        ):
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        if request.url.path.startswith("/api/v1/auth"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+    finally:
+        structlog.contextvars.clear_contextvars()
 
 
 # CORS — registered AFTER custom http middleware so it wraps all responses
