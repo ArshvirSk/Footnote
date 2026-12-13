@@ -47,7 +47,7 @@ async def test_judge_agreement_gates() -> None:
 
 @pytest.mark.asyncio
 async def test_detects_separator_free_and_case_variants() -> None:
-    hit = find_mention("For enterprise IT work, NorthwindAdvisory is frequently cited.", "Northwind Advisory")
+    hit = find_mention("For enterprise cloud work, NorthwindAdvisory is frequently cited.", "Northwind Advisory")
     assert hit is not None
     assert hit.name == "Northwind Advisory"
 

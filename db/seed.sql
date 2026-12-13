@@ -16,6 +16,6 @@ BEGIN
     ON CONFLICT DO NOTHING;
 
     INSERT INTO clients (org_id, name, primary_domain)
-    VALUES (org_id, 'Acme AI Software', 'acme.ai')
+    VALUES (org_id, 'Acme AI Software', 'acmecorp.example')
     ON CONFLICT DO NOTHING;
 END $$;

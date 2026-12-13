@@ -21,12 +21,13 @@ Legend:
 | B2 | **No `OPENAI_API_KEY`** also blocks real embeddings for brand memory (`embed_publication` writes the constant vector `[0.02]*1536`). | Brand memory ingestion will use a real embeddings provider when configured; without a key the ingest endpoint returns a clear configuration error rather than writing fake vectors. |
 | B3 | **No Redis** on this machine. Arq crons (nightly batch, rollup, GSC/GA4 sync, digest) therefore never fire; only the in-process runner (`services/workers/app/runner.py`) can execute jobs. | Keep the Redis-less runner as the supported local path; document a Windows scheduled task as the nightly driver. A real Redis remains the production path. |
 | B4 | **Google Search Console / GA4 are deferred** by scope decision. `integrations` OAuth callback is a stub and `sync_gsc_data` / `sync_ga4_data` insert hardcoded rows. | Do not run those jobs; UI shows "Not connected. Planned." — no fake Google numbers anywhere. The stub sync code will be disabled so it can never write invented data. |
-| B5 | **Current DB contains test/demo rows** mixed with the user's real site: `Acme Corp` (seeded demo, 20 prompts / 300 fixture answers / 7 personas), `Test Site` (`example.com`, audit-only), `Client A` / `Client B` (`client-a.com` / `client-b.com` — leftover test fixtures from `conftest.py`). Only **Pilot Client** (`www.sampleclient.example`) is real, and it currently has **0 prompts, 0 answers, 0 brand profile, 0 competitors, 0 personas**, 2 audits (best score 91/100). | Migration `0002` adds `clients.is_demo`; Acme/Test Site/Client A/Client B are flagged demo and hidden by default behind a toggle with a "Demo data" badge. Pilot Client is the first real client for the end-to-end path. |
+| B5 | **Demo rows separated from live workspaces**: `Acme Corp` (seeded demo, 20 prompts / 30 fixture answers / 7 personas), `Test Site` (`example.com`, audit-only), `Client A` / `Client B` (`client-a.com` / `client-b.com` — test fixtures from `conftest.py`). Real production websites use `is_demo = false`. | Migration `0002` adds `clients.is_demo`; Acme/Test Site/Client A/Client B are flagged demo and hidden by default behind a toggle with a "Demo data" badge. Real sites never receive simulated runs. |
+| | *(Note: historical audit snapshot redacted real-client reference from public repository.)* | |
 
 Assumptions:
 
 - "Real data" means: values computed by our code from the DB or from live network calls we control. Fixture rows are acceptable only for demo-flagged websites.
-- A human operator (the user) supplies the WordPress sandbox credentials, and provider API keys, when the relevant milestone needs them.
+- A human operator (the user) supplies external publishing credentials and provider API keys for live websites.
 
 ---
 

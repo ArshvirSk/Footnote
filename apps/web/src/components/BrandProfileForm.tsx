@@ -114,7 +114,7 @@ export default function BrandProfileForm({ clientId, profile, onSaved }: BrandPr
           id="brand-aliases"
           value={aliases}
           onChange={(e) => setAliases(e.target.value)}
-          placeholder="e.g. Pilot Client, Northwind Advisory"
+          placeholder="e.g. Acme, Acme Co, Northwind Advisory"
           className={inputClass}
         />
       </div>

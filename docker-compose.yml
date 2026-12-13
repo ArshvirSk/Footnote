@@ -1,9 +1,11 @@
+# WARNING: LOCAL DEVELOPMENT ONLY. Set strong passwords via .env before starting;
+# NEVER deploy these CHANGE_ME placeholder defaults to production.
 services:
   db:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_LOCAL_DEV_POSTGRES}
       POSTGRES_DB: ${POSTGRES_DB:-footnote}
     ports:
       - "5432:5432"
@@ -11,7 +13,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -31,9 +33,9 @@ services:
     profiles: ["wordpress"]
     environment:
       MYSQL_DATABASE: wordpress
-      MYSQL_USER: wp
-      MYSQL_PASSWORD: CHANGE_ME_WP_DEV_PASSWORD
-      MYSQL_ROOT_PASSWORD: CHANGE_ME_WP_ROOT_PASSWORD
+      MYSQL_USER: ${MYSQL_USER:-wp}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-CHANGE_ME_WP_DEV_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-CHANGE_ME_WP_ROOT_PASSWORD}
     volumes:
       - wp_db_data:/var/lib/mysql
     healthcheck:
@@ -52,8 +54,8 @@ services:
       - "8081:80"
     environment:
       WORDPRESS_DB_HOST: wordpress_db:3306
-      WORDPRESS_DB_USER: wp
-      WORDPRESS_DB_PASSWORD: CHANGE_ME_WP_DEV_PASSWORD
+      WORDPRESS_DB_USER: ${MYSQL_USER:-wp}
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:-CHANGE_ME_WP_DEV_PASSWORD}
       WORDPRESS_DB_NAME: wordpress
     volumes:
       - wp_data:/var/www/html

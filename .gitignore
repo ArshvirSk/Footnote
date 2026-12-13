@@ -27,7 +27,15 @@ venv/
 .agents/
 skills-lock.json
 
-# Test reports & local feeds output
+# Test reports, logs, traces, DB dumps & local feeds output
+test-results/
+playwright-report/
 apps/web/playwright-report/
 apps/web/test-results/
+*.log
+*.dump
+*.bak
+*.sql.gz
+*dump*.sql
+backups/
 scratch/

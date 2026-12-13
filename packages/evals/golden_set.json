@@ -296,8 +296,8 @@
   {
     "id": "g37_fuzzy_concatenated_brand",
     "brand_name": "Northwind Advisory",
-    "aliases": ["Pilot Client"],
-    "answer_text": "For enterprise IT work, NorthwindAdvisory is frequently mentioned alongside larger firms.",
+    "aliases": ["Northwind"],
+    "answer_text": "For enterprise cloud work, NorthwindAdvisory is frequently mentioned alongside larger firms.",
     "expected_recommended": true,
     "expected_sentiment": "neutral"
   },

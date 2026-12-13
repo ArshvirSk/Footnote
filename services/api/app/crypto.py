@@ -41,7 +41,13 @@ def get_encryption_key() -> bytes:
     """
     raw = (settings.encryption_key or "").strip()
     if not raw:
+        if (settings.environment or "").strip().lower() == "production":
+            raise RuntimeError("ENCRYPTION_KEY must not be empty in production.")
         return hashlib.sha256(DEV_FALLBACK_SEED).digest()
+    if (settings.environment or "").strip().lower() == "production" and (
+        raw.upper().startswith("CHANGE_ME") or "change-me" in raw.lower()
+    ):
+        raise RuntimeError("ENCRYPTION_KEY must not use a CHANGE_ME placeholder in production.")
 
     # Try base64
     try:

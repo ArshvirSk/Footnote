@@ -53,6 +53,7 @@ def setup_observability() -> None:
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan: setup and teardown."""
     setup_logging(settings.log_level)
+    settings.assert_production_safe()
     setup_observability()
     logger.info("api_starting", environment=settings.environment)
     yield

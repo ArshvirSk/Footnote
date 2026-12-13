@@ -1,6 +1,6 @@
 """Application settings loaded from environment variables."""
 
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
@@ -154,6 +154,57 @@ class Settings(BaseSettings):
             )
         self.database_url_sync = _strip_libpq_only(_ensure_ssl(self.database_url_sync))
         return self
+
+    def assert_production_safe(self) -> None:
+        """Fail closed in production if encryption key, JWT secret, or DB password is empty/default."""
+        if (self.environment or "").strip().lower() != "production":
+            return
+
+        errors: list[str] = []
+
+        enc = (self.encryption_key or "").strip()
+        if (
+            not enc
+            or len(enc) < 16
+            or enc.upper().startswith("CHANGE_ME")
+            or "change-me" in enc.lower()
+            or enc.lower().startswith("dev-")
+        ):
+            errors.append("ENCRYPTION_KEY must be set to a strong non-default value in production.")
+
+        jwt_sec = (self.supabase_jwt_secret or "").strip()
+        bad_jwts = {
+            "super-secret-jwt-key-for-local-dev-change-me",
+            "dev-secret-change-me",
+            "test-secret",
+            "secret",
+        }
+        if (
+            not jwt_sec
+            or len(jwt_sec) < 16
+            or jwt_sec in bad_jwts
+            or jwt_sec.upper().startswith("CHANGE_ME")
+            or "change-me" in jwt_sec.lower()
+        ):
+            errors.append("SUPABASE_JWT_SECRET must be set to a strong non-default value (>=16 chars) in production.")
+
+        bad_db_passwords = {"", "postgres", "password", "footnote", "dev", "1234", "CHANGE_ME_WP_DEV_PASSWORD"}
+        for label, url_val in (("DATABASE_URL", self.database_url), ("DATABASE_URL_SYNC", self.database_url_sync)):
+            if not url_val:
+                continue
+            parsed = urlsplit(url_val)
+            pwd = unquote(parsed.password or "")
+            if (
+                not pwd
+                or pwd in bad_db_passwords
+                or pwd.upper().startswith("CHANGE_ME")
+                or "change-me" in pwd.lower()
+            ):
+                errors.append(f"{label} password must not be empty or a default placeholder in production.")
+                break
+
+        if errors:
+            raise RuntimeError("Production security check failed: " + " ".join(errors))
 
 
 settings = Settings()
