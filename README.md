@@ -79,14 +79,16 @@ PYTHONPATH=. python -m services.workers.app.runner rollup                 # dail
 # add --mock to opt in to mock engines for that run (no provider keys needed)
 ```
 
-**Dev login** (ENVIRONMENT != production): `POST /api/v1/auth/dev-login` with `{"email": "operator@footnote.dev"}` returns a JWT; the web app stores it in localStorage.
+**Authentication**: Email/password sign-up, verification, password reset, rotating `httpOnly` cookie sessions (`footnote_access`, `footnote_refresh`), double-submit `X-CSRF-Token` protection, rate limiting/lockout, and signed single-use client invitations (see [docs/AUTH.md](docs/AUTH.md)). When `ENVIRONMENT != production`, `/login` also shows a local dev quick sign-in helper (`POST /api/v1/auth/dev-login`).
 
 ### Environment Variables
 
 See [.env.example](.env.example) for all required variables. Key ones:
 - `DATABASE_URL` / `DATABASE_URL_UNPOOLED` — Neon pooled + direct endpoints (pulled by `neon link` / `neon deploy`); `DATABASE_URL_SYNC` is derived automatically (prefers the unpooled endpoint for migrations/tests)
 - `REDIS_URL` — Redis connection string (Arq worker only)
-- `SUPABASE_JWT_SECRET` — JWT secret for auth verification
+- `SUPABASE_JWT_SECRET` — JWT secret for auth & signed invitation verification (`docs/AUTH.md`)
+- `APP_BASE_URL` — Frontend origin used in verification, reset, and invite links (default `http://localhost:3000`)
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL` — Optional SMTP config for auth emails (omitted in dev -> in-memory outbox)
 - `ENCRYPTION_KEY` — AES-256-GCM key for encrypting CMS/OAuth credentials
 - `EDGE_SERVICE_TOKEN` — shared token for the Feeds edge worker → API calls
 - `STRIPE_WEBHOOK_SECRET` — empty disables `/webhooks/stripe`

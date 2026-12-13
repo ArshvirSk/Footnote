@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   PortalSettings,
+  authApi,
   portalApi,
   getSelectedClientId,
 } from "@/lib/api";
@@ -291,6 +292,23 @@ export default function ClientSettingsPage() {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Session Security */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Session Security</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Revoke all active browser sessions and refresh tokens across every device.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void authApi.logoutAll()}
+          className="px-4 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold transition whitespace-nowrap"
+        >
+          Log out everywhere
+        </button>
       </div>
     </div>
   );

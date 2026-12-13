@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   description: "Internal operations and agency dashboard",
 };
 
-const OPS_ROLES = ["owner", "admin", "strategist", "analyst"];
+const OPS_ROLES = ["owner", "admin", "strategist", "editor", "analyst"];
 
 export default function OpsLayout({
   children,

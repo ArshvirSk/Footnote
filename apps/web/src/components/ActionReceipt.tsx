@@ -14,7 +14,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { getSelectedClientId, getToken, type ActionKind } from "../lib/api";
+import { getCachedUser, getSelectedClientId, type ActionKind } from "../lib/api";
 
 export function makeReceiptId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -82,17 +82,9 @@ const HISTORY_KEY_PREFIX = "footnote_receipt_history_v2:";
 export const RECEIPT_RECORDED_EVENT = "footnote:receipt-recorded";
 
 function getUserScopeKey(): string {
-  const token = getToken();
-  if (!token) return "anon";
-  try {
-    const parts = token.split(".");
-    if (parts.length < 2) return "anon";
-    const json = atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"));
-    const payload = JSON.parse(json) as { sub?: string; email?: string };
-    return (payload.sub || payload.email || "anon").replace(/[^a-zA-Z0-9_-]/g, "_");
-  } catch {
-    return "anon";
-  }
+  const user = getCachedUser();
+  if (!user) return "anon";
+  return (user.user_id || user.email || "anon").replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
 function historyStorageKey(clientId?: string | null): string {

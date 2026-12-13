@@ -362,4 +362,53 @@ test.describe("Footnote M1-M4 Verified E2E Loops", () => {
     await expect(page.getByText(/Live & Schema Verified/i)).toBeVisible({ timeout: 20_000 });
     expect(runDbHelper("gap_status", { gap_id: gapId })).toBe("verified_published");
   });
+
+  test("Loop 4: Cookie/CSRF session, signed single-use client invite, and logout everywhere", async ({
+    browser,
+    request,
+    page,
+  }) => {
+    // 1. Browser login sets httpOnly footnote_access + footnote_csrf cookies with ZERO JWT in localStorage
+    await loginAndSelectClient(page);
+    const localToken = await page.evaluate(() => window.localStorage.getItem("footnote_token"));
+    expect(localToken).toBeNull();
+    const cookies = await page.context().cookies();
+    const accessCookie = cookies.find((c) => c.name === "footnote_access");
+    const csrfCookie = cookies.find((c) => c.name === "footnote_csrf");
+    expect(accessCookie?.httpOnly).toBe(true);
+    expect(csrfCookie?.value).toBeTruthy();
+
+    // 2. Operator issues a signed single-use client_approver invitation for the E2E client
+    const inviteEmail = `pw_approver_${Date.now()}@example.com`;
+    const invResp = await request.post(`${API_BASE}/auth/invitations`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { email: inviteEmail, role: "client_approver", client_ids: [clientId] },
+    });
+    expect(invResp.status()).toBe(201);
+    const invJson = await invResp.json();
+    const invitePath = new URL(invJson.invite_url).pathname + new URL(invJson.invite_url).search;
+
+    // 3. Invited user opens signed link in a fresh browser context, accepts invite -> lands in /portal
+    const clientCtx = await browser.newContext();
+    const clientPage = await clientCtx.newPage();
+    await clientPage.goto(invitePath);
+    await expect(clientPage.getByText(inviteEmail)).toBeVisible();
+    await clientPage.getByLabel(/Your name/i).fill("PW Approver");
+    await clientPage.getByLabel(/Set your password/i).fill("Approver-PW-1234!");
+    await clientPage.getByRole("button", { name: /Accept invitation & sign in/i }).click();
+    await clientPage.waitForURL(/\/portal/);
+    await expect(clientPage.getByText(inviteEmail)).toBeVisible();
+
+    // 4. Reload keeps cookie session; visiting /portal/settings -> Log out everywhere revokes session
+    await clientPage.reload();
+    await expect(clientPage.getByText(inviteEmail)).toBeVisible();
+    await clientPage.goto("/portal/settings");
+    await clientPage.getByRole("button", { name: /Log out everywhere/i }).click();
+    await clientPage.waitForURL(/\/login/);
+
+    // Replaying the same single-use invite link fails clearly
+    await clientPage.goto(invitePath);
+    await expect(clientPage.getByText(/invalid, already used, revoked, or expired/i)).toBeVisible();
+    await clientCtx.close();
+  });
 });

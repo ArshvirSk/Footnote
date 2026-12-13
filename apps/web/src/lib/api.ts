@@ -1,31 +1,62 @@
 /**
- * Minimal typed API client for the Footnote backend.
+ * Typed API client for the Footnote backend.
  *
  * - Base URL: NEXT_PUBLIC_API_URL (default http://localhost:8000)
- * - Auth: JWT from localStorage (`footnote_token`), set by the dev login page
- * - 401 responses clear the token and redirect to /login
+ * - Auth: httpOnly, SameSite=Lax (Secure in prod) access + rotating refresh cookies
+ * - CSRF: double-submit `X-CSRF-Token` header sourced from `footnote_csrf` cookie on mutations
+ * - Automatic single-flight `/auth/refresh` on 401 before redirecting to /login
  */
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-const TOKEN_KEY = "footnote_token";
+const LEGACY_TOKEN_KEY = "footnote_token";
+const CSRF_COOKIE_NAME = "footnote_csrf";
 
-export function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_KEY);
+let cachedUser: Me | null = null;
+let refreshPromise: Promise<boolean> | null = null;
+
+export function getCachedUser(): Me | null {
+  return cachedUser;
 }
 
-export function setToken(token: string): void {
-  window.localStorage.setItem(TOKEN_KEY, token);
+export function setCachedUser(user: Me | null): void {
+  cachedUser = user;
 }
 
 export function clearToken(): void {
+  cachedUser = null;
   if (typeof window !== "undefined") {
-    window.localStorage.removeItem(TOKEN_KEY);
+    try {
+      window.localStorage.removeItem(LEGACY_TOKEN_KEY);
+    } catch {
+      // ignore storage errors
+    }
   }
 }
 
-export function logout(redirectTo = "/login"): void {
+export function getCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const prefix = `${CSRF_COOKIE_NAME}=`;
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return null;
+}
+
+export async function logout(redirectTo = "/login"): Promise<void> {
+  try {
+    const csrf = getCsrfToken();
+    await fetch(`${API_BASE}/api/v1/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      headers: csrf ? { "X-CSRF-Token": csrf } : undefined,
+    });
+  } catch {
+    // ignore network failure during logout
+  }
   clearToken();
   if (typeof window !== "undefined") {
     window.location.href = redirectTo;
@@ -546,6 +577,8 @@ export interface AuditDetail extends Audit {
 export interface Me {
   user_id: string;
   email: string;
+  full_name?: string | null;
+  email_verified?: boolean;
   org_id: string | null;
   role: string | null;
   client_ids: string[];
@@ -559,22 +592,86 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("Content-Type", "application/json");
-  const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+async function tryRefreshSession(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const csrf = getCsrfToken();
+        const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers: csrf ? { "X-CSRF-Token": csrf } : undefined,
+        });
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
 
-  const response = await fetch(`${API_BASE}/api/v1${path}`, {
+const NO_REFRESH_PATHS = new Set([
+  "/auth/login",
+  "/auth/signup",
+  "/auth/refresh",
+  "/auth/dev-login",
+  "/auth/verify-email",
+  "/auth/forgot-password",
+  "/auth/reset-password",
+  "/auth/invitations/accept",
+]);
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+async function apiFetch(path: string, init: RequestInit = {}, canRefresh = true): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const method = (init.method ?? "GET").toUpperCase();
+  if (MUTATING_METHODS.has(method)) {
+    const csrf = getCsrfToken();
+    if (csrf && !headers.has("X-CSRF-Token")) {
+      headers.set("X-CSRF-Token", csrf);
+    }
+  }
+
+  let response = await fetch(`${API_BASE}/api/v1${path}`, {
     cache: "no-store",
+    credentials: "include",
     ...init,
     headers,
   });
 
+  if (response.status === 401 && canRefresh && !NO_REFRESH_PATHS.has(path)) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      const retryHeaders = new Headers(init.headers);
+      if (init.body !== undefined && !retryHeaders.has("Content-Type")) {
+        retryHeaders.set("Content-Type", "application/json");
+      }
+      if (MUTATING_METHODS.has(method)) {
+        const nextCsrf = getCsrfToken();
+        if (nextCsrf) retryHeaders.set("X-CSRF-Token", nextCsrf);
+      }
+      response = await fetch(`${API_BASE}/api/v1${path}`, {
+        cache: "no-store",
+        credentials: "include",
+        ...init,
+        headers: retryHeaders,
+      });
+    }
+  }
+
   if (response.status === 401 && typeof window !== "undefined") {
     clearToken();
     const cur = window.location.pathname + window.location.search;
-    if (!window.location.pathname.startsWith("/login")) {
+    const publicAuthPaths = ["/login", "/signup", "/verify-email", "/forgot-password", "/reset-password", "/invite"];
+    if (!publicAuthPaths.some((p) => window.location.pathname.startsWith(p))) {
       const next = cur && cur.startsWith("/") && !cur.startsWith("//") ? `?next=${encodeURIComponent(cur)}` : "";
       window.location.href = `/login${next}`;
     }
@@ -592,6 +689,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(response.status, detail);
   }
 
+  return response;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(path, init);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -607,12 +709,105 @@ export const api = {
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
 
-/** Dev login: exchange email for a JWT (ENVIRONMENT != production only). */
+export interface AuthConfig {
+  dev_login_enabled: boolean;
+  require_verified_email: boolean;
+}
+
+export interface SignupResult {
+  status: string;
+  message: string;
+  user_id: string;
+  email: string;
+  email_verified: boolean;
+  dev_action_url?: string | null;
+}
+
+export interface MessageResult {
+  status: string;
+  message: string;
+  dev_action_url?: string | null;
+}
+
+export interface InvitationItem {
+  id: string;
+  org_id: string;
+  email: string;
+  role: string;
+  client_ids: string[];
+  expires_at: string;
+  accepted_at?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+  invite_url?: string | null;
+}
+
+export interface InvitationPreview {
+  invite_id: string;
+  org_name: string;
+  email: string;
+  role: string;
+  clients: { id: string; name: string }[];
+  expires_at: string;
+}
+
+export const authApi = {
+  config: () => request<AuthConfig>("/auth/config"),
+  signup: (data: { email: string; password: string; full_name?: string; org_name?: string }) =>
+    request<SignupResult>("/auth/signup", { method: "POST", body: JSON.stringify(data) }),
+  login: async (email: string, password: string): Promise<Me> => {
+    const user = await request<Me>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    clearToken();
+    setCachedUser(user);
+    return user;
+  },
+  verifyEmail: (token: string) =>
+    request<MessageResult>("/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) }),
+  resendVerification: (email: string) =>
+    request<MessageResult>("/auth/resend-verification", { method: "POST", body: JSON.stringify({ email }) }),
+  forgotPassword: (email: string) =>
+    request<MessageResult>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
+  resetPassword: (token: string, new_password: string) =>
+    request<MessageResult>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, new_password }),
+    }),
+  logout: () => logout("/login"),
+  logoutAll: async (): Promise<void> => {
+    await request<MessageResult>("/auth/logout-all", { method: "POST" });
+    clearToken();
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    }
+  },
+  listInvitations: () => api.get<InvitationItem[]>("/auth/invitations"),
+  createInvitation: (data: { email: string; role: string; client_ids: string[]; expires_days?: number }) =>
+    api.post<InvitationItem>("/auth/invitations", data),
+  revokeInvitation: (inviteId: string) =>
+    api.post<MessageResult>(`/auth/invitations/${inviteId}/revoke`),
+  previewInvitation: (token: string) =>
+    api.get<InvitationPreview>(`/auth/invitations/preview?token=${encodeURIComponent(token)}`),
+  acceptInvitation: async (data: { token: string; password: string; full_name?: string }): Promise<Me> => {
+    const user = await request<Me>("/auth/invitations/accept", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    clearToken();
+    setCachedUser(user);
+    return user;
+  },
+};
+
+/** Dev login: exchange email for an httpOnly session cookie (ENVIRONMENT != production only). */
 export async function devLogin(email: string): Promise<string> {
   const res = await fetch(`${API_BASE}/api/v1/auth/dev-login`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, set_cookies: true }),
   });
   if (!res.ok) {
     let detail = res.statusText;
@@ -625,7 +820,7 @@ export async function devLogin(email: string): Promise<string> {
     throw new ApiError(res.status, detail);
   }
   const data = (await res.json()) as { access_token: string };
-  setToken(data.access_token);
+  clearToken();
   return data.access_token;
 }
 
@@ -771,11 +966,7 @@ export const promptsApi = {
       { csv_text: csvText, ...(engines ? { engines } : {}) },
     ),
   exportCsv: async (clientId: string): Promise<string> => {
-    const token = getToken();
-    const res = await fetch(`${API_BASE}/api/v1/clients/${clientId}/prompts/export-csv`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    const res = await apiFetch(`/clients/${clientId}/prompts/export-csv`);
     return await res.text();
   },
 };
@@ -1498,16 +1689,16 @@ export const memosApi = {
       `/clients/${clientId}/memos/${memoId}/publish`
     ),
   exportMemo: async (clientId: string, memoId: string): Promise<{ markdown: string }> => {
-    const token = getToken();
-    const res = await fetch(`${API_BASE}/api/v1/clients/${clientId}/memos/${memoId}/export`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    const res = await apiFetch(`/clients/${clientId}/memos/${memoId}/export`);
     return { markdown: await res.text() };
   },
 };
 
-export const me = () => api.get<Me>("/auth/me");
+export const me = async (): Promise<Me> => {
+  const user = await api.get<Me>("/auth/me");
+  setCachedUser(user);
+  return user;
+};
 
 /** Resolve the client every ops page should operate on.
  * Prefers the user's explicit selection, else the most recently created client. */
@@ -1865,11 +2056,7 @@ export const reportsApi = {
   exportUrl: (reportId: string, format: "html" | "json" = "html") =>
     `${API_BASE}/api/v1/reports/${reportId}/export?format=${format}`,
   exportHtml: async (reportId: string): Promise<void> => {
-    const token = getToken();
-    const res = await fetch(`${API_BASE}/api/v1/reports/${reportId}/export?format=html`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    const res = await apiFetch(`/reports/${reportId}/export?format=html`);
     const html = await res.text();
     const blob = new Blob([html], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);

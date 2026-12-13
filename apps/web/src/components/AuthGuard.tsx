@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
-import { clearToken, getToken, me, type Me } from "../lib/api";
+import { clearToken, me, type Me } from "../lib/api";
 
 interface AuthGuardProps {
   children: React.ReactNode;
@@ -12,8 +12,7 @@ interface AuthGuardProps {
 
 /**
  * Client-side session and role gate for authenticated workspaces (/ops, /portal).
- * Prevents protected UI chrome or parallel API fetches from mounting when signed out
- * or when a client_viewer attempts to open the agency ops console.
+ * Relies on httpOnly cookie session verified via /auth/me (with silent refresh on expiry).
  */
 export default function AuthGuard({ children, allowedRoles }: AuthGuardProps) {
   const router = useRouter();
@@ -29,19 +28,12 @@ export default function AuthGuard({ children, allowedRoles }: AuthGuardProps) {
     window.addEventListener("beforeunload", handleBeforeUnload);
 
     async function verify() {
-      const token = getToken();
-      if (!token) {
-        const next = pathname && pathname.startsWith("/") ? `?next=${encodeURIComponent(pathname)}` : "";
-        router.replace(`/login${next}`);
-        return;
-      }
-
       try {
         const user = await me();
         if (!active || unloading) return;
 
         if (allowedRoles && (!user.role || !allowedRoles.includes(user.role))) {
-          if (user.role === "client_viewer") {
+          if (user.role === "client_viewer" || user.role === "client_approver") {
             router.replace("/portal");
           } else {
             clearToken();

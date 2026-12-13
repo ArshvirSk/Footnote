@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   description: "View your brand visibility and approve content.",
 };
 
-const PORTAL_ROLES = ["owner", "admin", "strategist", "analyst", "client_viewer"];
+const PORTAL_ROLES = ["owner", "admin", "strategist", "editor", "client_approver", "client_viewer"];
 
 export default function PortalLayout({
   children,

@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Copy,
   DollarSign,
   Edit2,
   Eye,
@@ -18,6 +19,8 @@ import {
   Layers,
   Loader2,
   Lock,
+  LogOut,
+  Mail,
   Plus,
   RefreshCw,
   Search,
@@ -46,7 +49,9 @@ import {
   ModelDriftSummary,
   ModelReleaseEventItem,
   DaemonStatus,
+  InvitationItem,
   adminApi,
+  authApi,
   clients,
 } from "@/lib/api";
 import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
@@ -57,14 +62,19 @@ export default function AdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
-  // 1. Users state
+  // 1. Users & invitations state
   const [userList, setUserList] = useState<AdminUser[]>([]);
+  const [invitations, setInvitations] = useState<InvitationItem[]>([]);
   const [allClients, setAllClients] = useState<Client[]>([]);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("editor");
+  const [inviteRole, setInviteRole] = useState("client_approver");
   const [inviteClientIds, setInviteClientIds] = useState<string[]>([]);
+  const [inviteMode, setInviteMode] = useState<"invite" | "direct">("invite");
+  const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [loadedAtMs, setLoadedAtMs] = useState(0);
 
   // 2. Audit logs state
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
@@ -113,7 +123,7 @@ export default function AdminPage() {
     try {
       setLoading(true);
       setError(null);
-      const [users, clientList, logsRes, spend, runs, statuses, releases, drift, daemon, tables, capsList] =
+      const [users, clientList, logsRes, spend, runs, statuses, releases, drift, daemon, tables, capsList, invitesList] =
         await Promise.all([
           adminApi.listUsers(),
           clients.list(true),
@@ -126,8 +136,11 @@ export default function AdminPage() {
           adminApi.getDaemonStatus(),
           adminApi.getMaintenanceTables(),
           adminApi.listBillingLimits().catch(() => []),
+          authApi.listInvitations().catch(() => []),
         ]);
       setUserList(users);
+      setInvitations(invitesList);
+      setLoadedAtMs(Date.now());
       setAllClients(clientList);
       const nextCapsMap: typeof billingLimitsByClient = {};
       for (const entry of capsList) {
@@ -159,7 +172,7 @@ export default function AdminPage() {
     void Promise.resolve().then(() => loadDataForTab());
   }, []);
 
-  // Handle User Invitation
+  // Handle User Invitation / Provisioning
   const handleInviteUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteEmail) return;
@@ -167,30 +180,99 @@ export default function AdminPage() {
     try {
       setInviteSubmitting(true);
       setError(null);
-      const created = await adminApi.createUser({
-        email: inviteEmail,
-        role: inviteRole,
-        client_ids: inviteClientIds,
-      });
-      setReceipt({
-        title: "Workspace User Provisioned",
-        summary: `Provisioned ${created.email} with role "${created.role}" and access to ${inviteClientIds.length} website(s).`,
-        tone: "success",
-        timestamp: new Date().toLocaleTimeString(),
-        metrics: [
-          { label: "Email", value: created.email },
-          { label: "Role", value: created.role },
-          { label: "Websites", value: String(inviteClientIds.length) },
-        ],
-      });
+      setCreatedInviteUrl(null);
+      if (inviteMode === "invite") {
+        const inv = await authApi.createInvitation({
+          email: inviteEmail,
+          role: inviteRole,
+          client_ids: inviteClientIds,
+          expires_days: 7,
+        });
+        setCreatedInviteUrl(inv.invite_url || null);
+        setReceipt({
+          kind: "DO",
+          title: "Signed Invitation Created",
+          summary: `Issued a 7-day single-use invite for ${inv.email} (${inv.role}) and dispatched email.`,
+          tone: "success",
+          timestamp: new Date().toLocaleTimeString(),
+          metrics: [
+            { label: "Email", value: inv.email },
+            { label: "Role", value: inv.role },
+            { label: "Websites", value: String(inv.client_ids.length) },
+          ],
+        });
+      } else {
+        const created = await adminApi.createUser({
+          email: inviteEmail,
+          role: inviteRole,
+          client_ids: inviteClientIds,
+        });
+        setReceipt({
+          title: "Workspace User Provisioned",
+          summary: `Provisioned ${created.email} with role "${created.role}" and access to ${inviteClientIds.length} website(s).`,
+          tone: "success",
+          timestamp: new Date().toLocaleTimeString(),
+          metrics: [
+            { label: "Email", value: created.email },
+            { label: "Role", value: created.role },
+            { label: "Websites", value: String(inviteClientIds.length) },
+          ],
+        });
+      }
       setShowInviteModal(false);
       setInviteEmail("");
       setInviteClientIds([]);
       await loadDataForTab("users");
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to create user");
+      setError(err instanceof Error ? err.message : "Failed to invite user");
     } finally {
       setInviteSubmitting(false);
+    }
+  };
+
+  const handleChangeRole = async (u: AdminUser, newRole: string) => {
+    if (newRole === u.role) return;
+    try {
+      setError(null);
+      const updated = await adminApi.updateUser(u.user_id, { role: newRole });
+      setReceipt({
+        kind: "DO",
+        title: `Role Updated — ${u.email}`,
+        summary: `Changed role from ${u.role} to ${updated.role}, revoked prior sessions, and logged user.role_changed.`,
+        tone: "success",
+        timestamp: new Date().toLocaleTimeString(),
+        changes: [{ label: "Role", before: u.role, after: updated.role }],
+      });
+      await loadDataForTab("users");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to change role");
+    }
+  };
+
+  const handleRevokeInvitation = async (inv: InvitationItem) => {
+    try {
+      setError(null);
+      await authApi.revokeInvitation(inv.id);
+      setReceipt({
+        kind: "DO",
+        title: "Invitation Revoked",
+        summary: `Revoked pending single-use invitation for ${inv.email}.`,
+        tone: "info",
+        timestamp: new Date().toLocaleTimeString(),
+      });
+      await loadDataForTab("users");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to revoke invitation");
+    }
+  };
+
+  const handleLogoutEverywhere = async () => {
+    try {
+      setLoggingOutAll(true);
+      await authApi.logoutAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to log out everywhere");
+      setLoggingOutAll(false);
     }
   };
 
@@ -425,7 +507,16 @@ export default function AdminPage() {
 
   return (
     <div className="space-y-8 w-full pb-16">
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={handleLogoutEverywhere}
+          disabled={loggingOutAll}
+          className="inline-flex items-center px-3.5 py-2 border border-rose-200 rounded-xl text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 shadow-2xs transition disabled:opacity-50"
+        >
+          <LogOut className="w-3.5 h-3.5 mr-1.5" />
+          Log out everywhere
+        </button>
         <button
           onClick={() => loadDataForTab()}
           disabled={loading}
@@ -492,17 +583,26 @@ export default function AdminPage() {
                         {u.email}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${
-                          u.role === "owner" || u.role === "admin"
-                            ? "bg-purple-100 text-purple-800"
-                            : u.role === "client_approver"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : u.role === "client_viewer"
-                            ? "bg-slate-100 text-slate-700"
-                            : "bg-blue-100 text-blue-800"
-                        }`}>
-                          {u.role.replace("_", " ")}
-                        </span>
+                        <select
+                          aria-label={`Role for ${u.email}`}
+                          value={u.role}
+                          onChange={(e) => void handleChangeRole(u, e.target.value)}
+                          className="px-2 py-1 rounded border border-slate-200 bg-white text-[11px] font-semibold text-slate-800"
+                        >
+                          {isClient ? (
+                            <>
+                              <option value="client_approver">client_approver</option>
+                              <option value="client_viewer">client_viewer</option>
+                            </>
+                          ) : (
+                            <>
+                              <option value="owner">owner</option>
+                              <option value="admin">admin</option>
+                              <option value="strategist">strategist</option>
+                              <option value="editor">editor</option>
+                            </>
+                          )}
+                        </select>
                       </td>
                       <td className="py-3.5 px-4">
                         {isClient ? (
@@ -567,6 +667,78 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
+
+          {createdInviteUrl && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-xs text-emerald-950 space-y-2">
+              <div className="font-semibold flex items-center gap-1.5">
+                <Mail className="w-4 h-4 text-emerald-700" />
+                Single-use signed invitation link (copy &amp; share if SMTP is not configured)
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 px-2.5 py-1.5 rounded bg-white border border-emerald-200 font-mono text-[11px] truncate">
+                  {createdInviteUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void navigator.clipboard?.writeText(createdInviteUrl)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-emerald-700 text-white font-semibold hover:bg-emerald-800"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy
+                </button>
+              </div>
+            </div>
+          )}
+
+          {invitations.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="px-4 py-3 border-b border-slate-100 text-xs font-bold text-slate-900">
+                Pending &amp; Recent Invitations
+              </div>
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-900 font-bold uppercase tracking-wider text-[11px]">
+                  <tr>
+                    <th className="py-2.5 px-4">Email</th>
+                    <th className="py-2.5 px-4">Role</th>
+                    <th className="py-2.5 px-4">Status</th>
+                    <th className="py-2.5 px-4">Expires</th>
+                    <th className="py-2.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {invitations.map((inv) => {
+                    const invStatus = inv.accepted_at
+                      ? "Accepted"
+                      : inv.revoked_at
+                      ? "Revoked"
+                      : loadedAtMs > 0 && new Date(inv.expires_at).getTime() <= loadedAtMs
+                      ? "Expired"
+                      : "Pending";
+                    return (
+                      <tr key={inv.id}>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">{inv.email}</td>
+                        <td className="py-2.5 px-4 font-mono text-[11px]">{inv.role}</td>
+                        <td className="py-2.5 px-4">{invStatus}</td>
+                        <td className="py-2.5 px-4 text-slate-400">
+                          {new Date(inv.expires_at).toLocaleDateString()}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          {invStatus === "Pending" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeInvitation(inv)}
+                              className="text-xs font-semibold text-rose-700 hover:underline"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
       </section>
 
       {/* ─────────────────────────────────────────────────────────────────── */}
@@ -1227,6 +1399,26 @@ export default function AdminPage() {
             </div>
 
             <form onSubmit={handleInviteUser} className="p-6 space-y-4">
+              <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setInviteMode("invite")}
+                  className={`py-1.5 rounded-lg transition ${
+                    inviteMode === "invite" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500"
+                  }`}
+                >
+                  Signed Invite Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInviteMode("direct")}
+                  className={`py-1.5 rounded-lg transition ${
+                    inviteMode === "direct" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500"
+                  }`}
+                >
+                  Direct Provision
+                </button>
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
                 <input
