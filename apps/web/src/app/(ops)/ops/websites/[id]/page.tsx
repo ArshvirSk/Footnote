@@ -14,10 +14,12 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
+  integrationsApi,
   websites,
   type BrandProfile,
   type ClientSummary,
   type Competitor,
+  type IntegrationStatus,
   type MemoryChunk,
   type Persona,
   type SetupResponse,
@@ -33,6 +35,7 @@ import BrandMemoryPanel from "../../../../../components/BrandMemoryPanel";
 import BrandProfileForm from "../../../../../components/BrandProfileForm";
 import CompetitorsPanel from "../../../../../components/CompetitorsPanel";
 import DemoBadge from "../../../../../components/DemoBadge";
+import GoogleConnectPanel from "../../../../../components/GoogleConnectPanel";
 import PersonasPanel from "../../../../../components/PersonasPanel";
 import PublishTargetsPanel from "../../../../../components/PublishTargetsPanel";
 import { formatDateTime, pct, statusBadgeClass, statusLabel } from "../../../../../lib/ui";
@@ -44,6 +47,7 @@ interface PageData {
   memory: MemoryChunk[];
   competitors: Competitor[];
   personas: Persona[];
+  googleIntegrations: IntegrationStatus[];
 }
 
 type StepKey =
@@ -53,7 +57,8 @@ type StepKey =
   | "personas"
   | "prompts"
   | "audit"
-  | "publishing";
+  | "publishing"
+  | "google";
 
 export default function WebsiteSetupStepperPage() {
   const params = useParams<{ id: string }>();
@@ -65,21 +70,26 @@ export default function WebsiteSetupStepperPage() {
   const [useSimulated, setUseSimulated] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [showStepsWhenComplete, setShowStepsWhenComplete] = useState(false);
-  const [openStep, setOpenStep] = useState<StepKey | null>(null);
+  const [openStep, setOpenStep] = useState<StepKey | null>(() =>
+    typeof window !== "undefined" && (window.location.hash === "#step-google" || window.location.search.includes("code="))
+      ? "google"
+      : null
+  );
 
   const load = useCallback(async () => {
     try {
       const list = await websites.list(true);
       const client = list.find((c) => c.id === clientId);
       if (!client) throw new Error("Website not found");
-      const [setup, profile, memory, competitors, personas] = await Promise.all([
+      const [setup, profile, memory, competitors, personas, googleIntegrations] = await Promise.all([
         websites.setup(clientId),
         websites.brandProfile.get(clientId),
         websites.brandMemory.list(clientId),
         websites.competitors.list(clientId),
         websites.personas.list(clientId),
+        integrationsApi.getStatus(clientId).catch(() => []),
       ]);
-      setData({ client, setup, profile, memory, competitors, personas });
+      setData({ client, setup, profile, memory, competitors, personas, googleIntegrations });
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load website");
@@ -114,7 +124,10 @@ export default function WebsiteSetupStepperPage() {
   }
   if (!data) return null;
 
-  const { client, setup, profile, memory, competitors, personas } = data;
+  const { client, setup, profile, memory, competitors, personas, googleIntegrations } = data;
+  const googleConnected = googleIntegrations.some(
+    (g) => Boolean(g.account_ref) && !g.is_synthetic && g.auth_status === "connected"
+  );
   const isComplete = setup.progress >= setup.total;
 
   const findChecklistDone = (needle: string) =>
@@ -191,6 +204,20 @@ export default function WebsiteSetupStepperPage() {
       why: "Connects CMS destinations (WordPress, Ghost, Webflow, Shopify, Feeds) for approved one-click publishing.",
       done: findChecklistDone("publish"),
       summary: findChecklistDone("publish") ? "Target connected" : "No publishing target connected yet",
+    },
+    {
+      key: "google",
+      id: "step-google",
+      num: 8,
+      title: "Connect Google (Search Console & GA4)",
+      why: "Measures real organic clicks, impressions, top queries, and AI referral sessions (never synthetic on real websites).",
+      done: googleConnected,
+      summary: googleConnected
+        ? googleIntegrations
+            .filter((g) => g.account_ref && !g.is_synthetic)
+            .map((g) => `${g.provider.toUpperCase()}: ${g.account_label || g.account_ref}`)
+            .join(" · ")
+        : "Not connected (optional telemetry)",
     },
   ];
 
@@ -466,6 +493,15 @@ export default function WebsiteSetupStepperPage() {
                     )}
 
                     {step.key === "publishing" && <PublishTargetsPanel clientId={clientId} />}
+                    {step.key === "google" && (
+                      <GoogleConnectPanel
+                        clientId={clientId}
+                        isDemo={Boolean(client.is_demo)}
+                        onChanged={() => {
+                          void load();
+                        }}
+                      />
+                    )}
                   </div>
                 )}
               </section>

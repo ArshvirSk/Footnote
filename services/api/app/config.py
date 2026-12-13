@@ -106,6 +106,15 @@ class Settings(BaseSettings):
     storage_region: str = "us-east-1"
     storage_public_url_prefix: str = ""
 
+    # Google Search Console & GA4 (Service Account JSON or read-only OAuth)
+    google_service_account_json_path: str = ""
+    google_service_account_json: str = ""
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    google_oauth_redirect_uri: str = "http://localhost:3000/ops/websites"
+    gsc_query_daily_row_cap: int = 250
+    google_sync_max_qps: float = 4.0
+
     model_config = {"env_file": ".env", "case_sensitive": False}
 
     @model_validator(mode="after")

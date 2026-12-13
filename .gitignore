@@ -39,3 +39,11 @@ apps/web/test-results/
 *dump*.sql
 backups/
 scratch/
+
+# Google service account / OAuth client credentials (never commit)
+*service-account*.json
+*service_account*.json
+*gcp-credentials*.json
+google-credentials*.json
+client_secret*.json
+secrets/*.json

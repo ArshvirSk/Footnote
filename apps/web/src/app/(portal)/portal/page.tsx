@@ -196,7 +196,7 @@ export default function PortalOverview() {
       </div>
 
       {/* Search & Generative AI Impact */}
-      {searchSummary && (
+      {searchSummary && (searchSummary.connected || searchSummary.is_synthetic) && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-6 md:p-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>

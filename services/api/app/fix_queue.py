@@ -616,13 +616,13 @@ async def list_unified_issues(db: AsyncSession, client_id: UUID) -> dict[str, An
                 "status": "open",
                 "what_wrong": "Google Search Console (GSC) is not connected (or using synthetic telemetry)",
                 "why_matters": "Live GSC impressions and clicks separate real search attribution from synthetic demo charts.",
-                "evidence": ["Provider: gsc", "Current state: Not connected via OAuth"],
+                "evidence": ["Provider: gsc", "Current state: Not connected via Service Account or Google OAuth"],
                 "url": None,
                 "owner": "client_external",
                 "owner_label": "Client / Google Account",
                 "remediation_mode": "cannot_fix",
                 "action_label": None,
-                "cannot_fix_reason": "Requires manual Google OAuth authorization by a property owner. Footnote never fabricates Google OAuth tokens.",
+                "cannot_fix_reason": "Requires manual Google Service Account grant or read-only OAuth authorization by a property owner.",
                 "verify_supported": False,
                 "verification_result": None,
                 "verification_detail": None,
@@ -631,7 +631,7 @@ async def list_unified_issues(db: AsyncSession, client_id: UUID) -> dict[str, An
                 "manual_override": False,
                 "manual_override_reason": None,
                 "proof_runs": [],
-                "target_href": "/ops/results#search",
+                "target_href": f"/ops/websites/{cid}#step-google",
             }
         )
 

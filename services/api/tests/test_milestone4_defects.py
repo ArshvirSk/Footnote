@@ -272,6 +272,20 @@ def test_m4_search_sync_returns_window_rows_and_synthetic_flag(client: TestClien
     cid = create_client.json()["id"]
 
     try:
+        # Real (is_demo=false) website refuses unconnected sync instead of seeding fake data
+        blocked = client.post(
+            f"/api/v1/clients/{cid}/analytics/search/sync-now?days=7",
+            headers=headers,
+            json={},
+        )
+        assert blocked.status_code == 400
+
+        # Promote to demo client to verify demo sync window rows & synthetic flag
+        conn = psycopg2.connect(get_admin_dsn())
+        conn.autocommit = True
+        conn.cursor().execute("UPDATE clients SET is_demo = TRUE WHERE id = %s", (cid,))
+        conn.close()
+
         res = client.post(
             f"/api/v1/clients/{cid}/analytics/search/sync-now?days=7",
             headers=headers,

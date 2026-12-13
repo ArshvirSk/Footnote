@@ -1880,6 +1880,11 @@ export const reportsApi = {
 export interface SearchSummary {
   client_id: string;
   days: number;
+  date_from?: string;
+  date_to?: string;
+  connected?: boolean;
+  gsc_connected?: boolean;
+  ga4_connected?: boolean;
   total_clicks: number;
   total_impressions: number;
   average_ctr: number;
@@ -1903,6 +1908,8 @@ export interface SearchTimeseriesPoint {
   aio_impressions: number;
   ai_sessions: number;
   total_sessions: number;
+  published_count?: number;
+  published_titles?: string[];
 }
 
 export interface AIReferrerBreakdown {
@@ -1924,13 +1931,65 @@ export interface TopSearchQuery {
   prompt_id?: string | null;
 }
 
+export interface AIReferralRuleItem {
+  id: string;
+  client_id?: string | null;
+  engine: string;
+  pattern: string;
+  is_enabled: boolean;
+  is_override: boolean;
+}
+
 export interface IntegrationStatus {
   provider: string;
   account_ref?: string | null;
+  account_label?: string | null;
   status: string;
+  auth_mode?: string;
+  auth_status?: string;
+  service_account_email?: string | null;
+  env_service_account_available?: boolean;
+  oauth_configured?: boolean;
+  token_expires_at?: string | null;
   last_synced_at?: string | null;
   sync_status: string;
   sync_error?: string | null;
+  is_synthetic?: boolean;
+  testing_mode_note?: string;
+}
+
+export interface GooglePropertiesResponse {
+  gsc_properties: { site_url: string; permission_level: string }[];
+  ga4_properties: { property_id: string; display_name: string; account_name: string }[];
+  gsc_error?: string | null;
+  ga4_error?: string | null;
+}
+
+export interface SearchSyncResponse {
+  status: string;
+  client_id: string;
+  synced_days: number;
+  date_from?: string;
+  date_to?: string;
+  gsc_daily_rows?: number;
+  gsc_query_rows?: number;
+  ga4_rows?: number;
+  gsc_rows_synced?: number;
+  ga4_rows_synced?: number;
+  total_rows_synced?: number;
+  api_calls_made?: number;
+  is_synthetic?: boolean;
+  data_source?: string;
+  errors?: string[];
+  last_synced_at?: string;
+  receipt?: {
+    client_id: string;
+    window: string;
+    rows: { gsc_daily: number; gsc_query_daily: number; ga4_daily: number };
+    api_calls_made: number;
+    is_synthetic: boolean;
+    errors: string[];
+  };
 }
 
 export const searchAnalyticsApi = {
@@ -1942,27 +2001,66 @@ export const searchAnalyticsApi = {
     api.get<AIReferrerBreakdown[]>(`/clients/${clientId}/analytics/search/ai-referrals?days=${days}`),
   getQueries: (clientId: string, days: number = 30, limit: number = 25) =>
     api.get<TopSearchQuery[]>(`/clients/${clientId}/analytics/search/queries?days=${days}&limit=${limit}`),
+  getAIRules: (clientId: string) =>
+    api.get<AIReferralRuleItem[]>(`/clients/${clientId}/analytics/search/ai-referral-rules`),
+  upsertAIRule: (clientId: string, body: { engine: string; pattern: string; is_enabled: boolean }) =>
+    api.put<AIReferralRuleItem>(`/clients/${clientId}/analytics/search/ai-referral-rules`, body),
+  deleteAIRule: (clientId: string, ruleId: string) =>
+    api.delete<{ status: string }>(`/clients/${clientId}/analytics/search/ai-referral-rules/${ruleId}`),
   previewSyncNow: (clientId: string, days: number = 14) =>
     api.post<ActionPreviewPayload>(`/clients/${clientId}/analytics/search/sync-now?days=${days}&dry_run=true`, {}),
   syncNow: (clientId: string, days: number = 14) =>
-    api.post<{
-      status: string;
-      client_id: string;
-      synced_days: number;
-      date_from?: string;
-      date_to?: string;
-      gsc_rows_synced?: number;
-      ga4_rows_synced?: number;
-      total_rows_synced?: number;
-      is_synthetic?: boolean;
-      data_source?: string;
-      last_synced_at?: string;
-    }>(`/clients/${clientId}/analytics/search/sync-now?days=${days}`, {}),
+    api.post<SearchSyncResponse>(`/clients/${clientId}/analytics/search/sync-now?days=${days}`, {}),
 };
 
 export const integrationsApi = {
   getStatus: (clientId: string) =>
     api.get<IntegrationStatus[]>(`/clients/${clientId}/integrations/status`),
+  connectServiceAccount: (
+    clientId: string,
+    body: { use_env?: boolean; service_account_json?: string; providers?: string[] },
+  ) =>
+    api.post<{
+      status: string;
+      auth_mode: string;
+      service_account_email: string;
+      providers: string[];
+      instructions: string;
+    }>(`/clients/${clientId}/integrations/service-account`, body),
+  startOAuth: (clientId: string, redirectUri?: string) =>
+    api.get<{ authorize_url: string; state: string; scopes: string[]; testing_mode_note: string }>(
+      `/clients/${clientId}/integrations/oauth/start${redirectUri ? `?redirect_uri=${encodeURIComponent(redirectUri)}` : ""}`,
+    ),
+  completeOAuth: (
+    clientId: string,
+    body: { provider?: string; auth_code: string; redirect_uri?: string; state?: string },
+  ) =>
+    api.post<{ status: string; auth_mode: string; providers: string[]; testing_mode_note: string }>(
+      `/clients/${clientId}/integrations/oauth/callback`,
+      body,
+    ),
+  listProperties: (clientId: string, provider: string = "all") =>
+    api.get<GooglePropertiesResponse>(`/clients/${clientId}/integrations/properties?provider=${provider}`),
+  selectProperty: (
+    clientId: string,
+    body: {
+      provider: string;
+      account_ref: string;
+      account_label?: string;
+      run_backfill?: boolean;
+      backfill_days?: number;
+    },
+  ) =>
+    api.post<{
+      status: string;
+      provider: string;
+      account_ref: string;
+      account_label: string;
+      auth_mode: string;
+      backfill?: SearchSyncResponse | null;
+    }>(`/clients/${clientId}/integrations/select-property`, body),
+  disconnect: (clientId: string, provider: string) =>
+    api.delete<{ status: string; provider: string }>(`/clients/${clientId}/integrations/${provider}`),
   connectDemo: (clientId: string) =>
     api.post<{ status: string; details: Record<string, unknown> }>(`/clients/${clientId}/integrations/connect-demo`, {}),
 };

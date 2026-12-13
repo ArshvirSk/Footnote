@@ -125,6 +125,17 @@ docker compose --profile wordpress up -d
 3. **Never enable mock engines in production:** Leave `ALLOW_MOCK_ENGINES=false`. Simulated runs are strictly blocked on non-demo websites (`is_demo=false`).
 4. **Secret scanning:** Install the pre-commit hook (`pre-commit install`) with `.pre-commit-config.yaml` and `.gitleaks.toml`. Every push/PR also runs the blocking Gitleaks CI job. See [SECURITY.md](SECURITY.md) to report vulnerabilities.
 
+### Google Cloud Setup (Search Console & GA4)
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project and enable:
+   - **Google Search Console API** (`searchconsole.googleapis.com`)
+   - **Google Analytics Admin API** (`analyticsadmin.googleapis.com`)
+   - **Google Analytics Data API** (`analyticsdata.googleapis.com`)
+2. Choose **one** authentication mode:
+   - **Mode A — Service Account (Recommended for unattended daily sync):** Create a Service Account, generate a JSON key stored *outside* the repo (or matching `.gitignore` patterns `*service-account*.json`, `google-credentials*.json`), and set `GOOGLE_SERVICE_ACCOUNT_JSON_PATH` (or `GOOGLE_SERVICE_ACCOUNT_JSON`) in `.env` — or paste the key in `/ops/websites/<id>#step-google` (encrypted via AES-256-GCM). Add the service account's `client_email` as a **Restricted/Full user** in Google Search Console and a **Viewer** in GA4 Property Access Management.
+   - **Mode B — Read-only OAuth 2.0:** Create a Web OAuth client ID with authorized redirect URI `http://localhost:3000/ops/websites/<your-website-id>` (or configure `GOOGLE_OAUTH_REDIRECT_URI`), and set `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET`. Footnote requests strictly `https://www.googleapis.com/auth/webmasters.readonly` and `https://www.googleapis.com/auth/analytics.readonly`. **Important:** If your OAuth consent screen is in Google **"Testing"** publishing status, refresh tokens expire after **7 days** and require clicking **Reconnect Google OAuth**.
+3. Open `/ops/websites/<id>#step-google`, click **List Accessible Properties**, choose your GSC site and GA4 property, and run the 90-day initial backfill. Synced charts appear in `/ops/results#search`.
+
 ### Running Checks
 
 ```bash

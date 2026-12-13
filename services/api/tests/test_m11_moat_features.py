@@ -303,7 +303,7 @@ def test_onboarding_auto_calibrate_and_edge_telemetry(
 
 
 def test_search_analytics_flags_synthetic_demo_data(client: TestClient, temp_client_id: str) -> None:
-    """Without live OAuth connection, search analytics flags synthetic demo data & enforces client ACL."""
+    """Without live Google connection, real sites report not_connected (never demo_seed) & enforce client ACL."""
     tok_a = _token(client, "user_a@test.com")
     tok_b = _token(client, "user_b@test.com")
     denied = client.get(
@@ -318,8 +318,9 @@ def test_search_analytics_flags_synthetic_demo_data(client: TestClient, temp_cli
     )
     assert res.status_code == 200, res.text
     summary = res.json()
-    assert summary["is_synthetic"] is True
-    assert summary["data_source"] == "demo_seed"
+    assert summary["connected"] is False
+    assert summary["is_synthetic"] is False
+    assert summary["data_source"] == "not_connected"
 
 
 def test_nightly_rollup_executes_without_schema_crash(client: TestClient) -> None:

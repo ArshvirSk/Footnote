@@ -1249,35 +1249,99 @@ async def preview_third_party_draft(db: AsyncSession, client_id: UUID, task_id: 
 
 
 async def preview_search_sync(db: AsyncSession, client_id: UUID, *, days: int = 14) -> ActionPreviewPayload:
+    import math
+    from datetime import UTC, datetime, timedelta
+
+    c_row = (
+        await db.execute(
+            text("SELECT is_demo FROM clients WHERE id = CAST(:cid AS uuid)"),
+            {"cid": str(client_id)},
+        )
+    ).first()
+    is_demo = bool(c_row[0]) if c_row else False
+
     integ = (
         await db.execute(
-            text("SELECT provider, status, account_ref FROM integrations WHERE client_id = :cid"),
+            text("""
+                SELECT provider, status, auth_mode, account_ref, is_synthetic
+                FROM integrations
+                WHERE client_id = CAST(:cid AS uuid) AND provider IN ('gsc', 'ga4')
+            """),
             {"cid": str(client_id)},
         )
     ).mappings().all()
-    has_real_oauth = any(r["account_ref"] and r["account_ref"] != "demo-seeded" and r["status"] == "active" for r in integ)
+
+    real_provs = [
+        r for r in integ
+        if r["account_ref"]
+        and not str(r["account_ref"]).startswith(("demo_", "mock_"))
+        and str(r["account_ref"]) != "demo-seeded"
+        and str(r["auth_mode"] or "") in ("service_account", "oauth")
+        and not bool(r["is_synthetic"])
+    ]
+    gsc_real = any(r["provider"] == "gsc" for r in real_provs)
+    ga4_real = any(r["provider"] == "ga4" for r in real_provs)
+    has_real = gsc_real or ga4_real
+
+    today = datetime.now(UTC).date()
+    date_from = (today - timedelta(days=max(1, days))).isoformat()
+    date_to = (today - timedelta(days=1)).isoformat()
+
+    expected_calls = 0
+    if gsc_real:
+        expected_calls += 1 + math.ceil(max(1, days) / 14)
+    if ga4_real:
+        expected_calls += 1
+
+    if has_real:
+        modes = sorted({str(r["auth_mode"]) for r in real_provs})
+        source_mode = f"Live Google ({', '.join(modes)})"
+        summary = (
+            f"Fetches live Google Search Console & GA4 telemetry for {date_from} to {date_to} ({days} days) "
+            f"with is_synthetic=false."
+        )
+        warnings: list[str] = []
+    elif is_demo:
+        source_mode = "Synthetic Demo Seed (is_demo=true)"
+        summary = (
+            f"No live Google property connected — populates labelled synthetic demo GSC & GA4 rows for "
+            f"{date_from} to {date_to} ({days} days)."
+        )
+        warnings = ["Data will be marked is_synthetic=true (Demo only)."]
+    else:
+        source_mode = "Not Connected"
+        summary = (
+            f"No Google Search Console or GA4 property connected for {date_from} to {date_to}. "
+            "Connect Google credentials and select a property in Website Setup first."
+        )
+        warnings = ["Real websites never write synthetic search data. Connect Google in Website Setup first."]
+
     return ActionPreviewPayload(
         action_key="analytics.search_sync",
-        title=f"Sync last {days} days of GSC & GA4 search telemetry",
+        title=f"Sync {days}d Google Search Console & GA4 ({date_from} to {date_to})",
         kind="DO",
-        summary=(
-            f"Pulls live Google Search Console & GA4 telemetry for the last {days} days."
-            if has_real_oauth
-            else f"No live Google OAuth token connected — populates labelled synthetic demo GSC & GA4 rows for {days} days."
-        ),
+        summary=summary,
         what_will_happen=[
-            f"Upsert {days} daily rows across gsc_daily, gsc_query_daily, and ga4_daily.",
-            "Update integration last_synced_at timestamp.",
+            f"Date window: {date_from} to {date_to} ({days} days).",
+            f"Expected Google API calls: {expected_calls} (GSC={1 + math.ceil(days / 14) if gsc_real else 0}, GA4={1 if ga4_real else 0}).",
+            "Idempotent upsert across gsc_daily, gsc_query_daily (capped per day), and ga4_daily.",
+            "Record server-side receipt with row counts and errors (is_synthetic=false)." if has_real or not is_demo else "Write labelled demo rows (is_synthetic=true).",
         ],
         what_will_not_change=[
             "Will NOT modify AI engine answers, prompts, or brand visibility calculations.",
         ],
-        counts={"days": days, "source_mode": "Live Google OAuth" if has_real_oauth else "Synthetic Demo Seed"},
-        estimated_api_calls=2 if has_real_oauth else 0,
+        counts={
+            "days": days,
+            "date_from": date_from,
+            "date_to": date_to,
+            "expected_api_calls": expected_calls,
+            "source_mode": source_mode,
+        },
+        estimated_api_calls=expected_calls,
         estimated_cost_usd=0.0,
-        estimated_seconds=2,
+        estimated_seconds=max(2, expected_calls),
         publishes_externally=False,
         reversible=True,
-        reversibility_note="Data can be re-synced or overwritten when Google OAuth is connected.",
-        warnings=[] if has_real_oauth else ["Data will be marked Synthetic Demo until Google OAuth is connected."],
+        reversibility_note="Data can be re-synced idempotently at any time without duplicate rows.",
+        warnings=warnings,
     )

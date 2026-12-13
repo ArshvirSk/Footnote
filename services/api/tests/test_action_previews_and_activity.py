@@ -163,7 +163,8 @@ def test_preview_dry_run_endpoints_compute_real_counts_without_mutating(
             headers=headers,
         )
         assert sync_pre.status_code == 200
-        assert "Synthetic" in str(sync_pre.json()["counts"]["source_mode"])
+        assert sync_pre.json()["counts"]["source_mode"] == "Not Connected"
+        assert "date_from" in sync_pre.json()["counts"]
 
         scan_pre = client.post(
             f"/api/v1/clients/{cid}/refresh/scan?dry_run=true",

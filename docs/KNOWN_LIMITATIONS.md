@@ -2,11 +2,13 @@
 
 This document tracks every boundary between verified production capabilities, optional third-party integrations, and explicit stubs/synthetic surfaces.
 
-## 1. Synthetic / Demo Search Telemetry (GSC & GA4)
+## 1. Google Search Console & GA4 Telemetry
 
-- **Status:** Google Search Console (GSC) and Google Analytics 4 (GA4) OAuth connectors are **not connected**.
-- **Behavior:** Search visibility and organic traffic/AI-referral sections display seeded fixtures labelled **Synthetic/Demo Only** or **Synthetic / Demo Est.** ([AnalyticsSection.tsx](apps/web/src/components/sections/AnalyticsSection.tsx), [portal/page.tsx](apps/web/src/app/(portal)/portal/page.tsx)).
-- **Non-demo protection:** Non-demo KPI cards do not fabricate dollar values (the earlier heuristic multiplier was removed and replaced with real `brand_citations` counts).
+- **Live integration support:** Footnote supports real Google Search Console (`searchAnalytics/query`) and GA4 (`runReport`) sync using `GoogleCredentialProvider` in two modes: **(a) Service Account JSON** (recommended for unattended daily sync) or **(b) Read-Only OAuth 2.0** (`webmasters.readonly`, `analytics.readonly`).
+- **Verification boundary without operator property credentials:** Because this public repository contains no real client credentials or Google property IDs, the real REST integration, property picker, 90-day backfill/incremental sync, quota retry/backoff, token refresh, and `ai_referral_daily` view are verified in CI against recorded Google API JSON fixtures for fictional properties (`sc-domain:northwind-advisory.example`, `properties/987654321`). Live data for your own site appears only after you connect your own GSC/GA4 property under `/ops/websites/[id]#step-google`.
+- **Google OAuth Testing-mode expiry:** Unverified OAuth apps in Google Cloud "Testing" publishing status expire refresh tokens after **7 days**; publish the OAuth consent screen or use Service Account mode for unattended cron syncs.
+- **AI referral undercounting (40–70%):** GA4 `ai_referral_daily` attribution undercounts actual AI traffic because mobile in-app webviews and cross-origin transitions often strip HTTP `Referer` headers and users frequently copy answers directly.
+- **Demo vs real separation:** On `is_demo = false` websites, unconnected search sections render **Not connected** (zero synthetic numbers), and `0017_real_gsc_ga4.sql` soft-archived any prior synthetic search rows on non-demo sites with receipts (`archived_synthetic_search_receipts`).
 
 ## 2. AI Engine Collection & Provider Quotas (No UI Scraping)
 

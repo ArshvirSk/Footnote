@@ -24,10 +24,13 @@ import {
 import {
   Area,
   AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -36,10 +39,10 @@ import {
 import {
   CLIENT_CHANGED_EVENT,
   getSelectedClientId,
-  getDefaultClientId,
   analyticsApi,
   searchAnalyticsApi,
   websites,
+  type AIReferralRuleItem,
   type KPIOverview,
   type TimeseriesPoint,
   type WonGap,
@@ -74,6 +77,11 @@ export default function AnalyticsPage() {
   const [searchTimeseries, setSearchTimeseries] = useState<SearchTimeseriesPoint[]>([]);
   const [aiReferrals, setAiReferrals] = useState<AIReferrerBreakdown[]>([]);
   const [searchQueries, setSearchQueries] = useState<TopSearchQuery[]>([]);
+  const [aiRules, setAiRules] = useState<AIReferralRuleItem[]>([]);
+  const [showRuleEditor, setShowRuleEditor] = useState<boolean>(false);
+  const [ruleEngine, setRuleEngine] = useState<string>("custom_ai");
+  const [rulePattern, setRulePattern] = useState<string>("");
+  const [savingRule, setSavingRule] = useState<boolean>(false);
   const [syncingSearch, setSyncingSearch] = useState<boolean>(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -90,7 +98,7 @@ export default function AnalyticsPage() {
       try {
         setRefreshing(true);
         setError(null);
-        const [kpis, ts, gaps, engines, searchSum, searchTs, aiRefs, topQ] = await Promise.all([
+        const [kpis, ts, gaps, engines, searchSum, searchTs, aiRefs, topQ, rules] = await Promise.all([
           analyticsApi.getOverview(cid, selectedDays),
           analyticsApi.getTimeseries(cid, selectedDays),
           analyticsApi.getWonGaps(cid, selectedDays),
@@ -99,6 +107,7 @@ export default function AnalyticsPage() {
           searchAnalyticsApi.getTimeseries(cid, selectedDays).catch(() => []),
           searchAnalyticsApi.getAIReferrals(cid, selectedDays).catch(() => []),
           searchAnalyticsApi.getQueries(cid, selectedDays, 15).catch(() => []),
+          searchAnalyticsApi.getAIRules(cid).catch(() => []),
         ]);
         setOverview(kpis);
         setTimeseries(ts);
@@ -108,6 +117,7 @@ export default function AnalyticsPage() {
         setSearchTimeseries(searchTs);
         setAiReferrals(aiRefs);
         setSearchQueries(topQ);
+        setAiRules(rules);
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : "Failed to load live analytics data");
       } finally {
@@ -658,194 +668,349 @@ export default function AnalyticsPage() {
       <div id="search" className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 md:p-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
                 <Search className="w-4 h-4" />
               </div>
               <h3 className="font-bold text-slate-900 text-lg">
                 Google Search &amp; Generative AI Referrals
               </h3>
+              {searchSummary?.connected && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  Live Google Connected ({searchSummary.date_from} → {searchSummary.date_to})
+                </span>
+              )}
+              {searchSummary?.is_synthetic && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                  Synthetic / Demo Data Only
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-              Live measurement of organic Google search visibility, AI Overviews impressions, and visitors attributed to conversational AI engines.
+              Live measurement of organic Google search clicks, impressions, publish impact markers, and GA4 AI referral sessions.
             </p>
           </div>
           <div className="flex items-center gap-3">
-            <ActionButton
-              label={syncingSearch ? "Syncing…" : "Sync 14d Search Data"}
-              kind="DO"
-              variant="primary"
-              size="xs"
-              busy={syncingSearch}
-              icon={<RefreshCw className={`w-3.5 h-3.5 ${syncingSearch ? "animate-spin" : ""}`} />}
-              whatThisDoes="Pulls 14 days of Google Search Console & GA4 telemetry (or labelled synthetic demo data when OAuth is unconnected)."
-              onPreview={clientId ? () => searchAnalyticsApi.previewSyncNow(clientId, 14) : undefined}
-              onRun={handleSyncSearch}
-            />
+            {searchSummary?.connected || client?.is_demo ? (
+              <ActionButton
+                label={syncingSearch ? "Syncing…" : "Sync 14d Search Data"}
+                kind="DO"
+                variant="primary"
+                size="xs"
+                busy={syncingSearch}
+                icon={<RefreshCw className={`w-3.5 h-3.5 ${syncingSearch ? "animate-spin" : ""}`} />}
+                whatThisDoes="Pulls 14 days of Google Search Console & GA4 telemetry (idempotent upserts; never mixes demo and real rows)."
+                onPreview={clientId ? () => searchAnalyticsApi.previewSyncNow(clientId, 14) : undefined}
+                onRun={handleSyncSearch}
+              />
+            ) : (
+              clientId && (
+                <Link
+                  href={`/ops/websites/${clientId}#step-google`}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                >
+                  <Link2 className="w-3.5 h-3.5" /> Connect Google
+                </Link>
+              )
+            )}
           </div>
         </div>
 
         <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
-        {/* Search Performance KPI Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-          <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/60">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Organic Clicks</span>
-            <div className="text-2xl font-black text-slate-900 mt-1">
-              {searchSummary ? searchSummary.total_clicks.toLocaleString() : "—"}
-            </div>
-            <span className="text-[11px] text-slate-400">Google Search Console</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/60">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Impressions</span>
-            <div className="text-2xl font-black text-slate-900 mt-1">
-              {searchSummary ? searchSummary.total_impressions.toLocaleString() : "—"}
-            </div>
-            <span className="text-[11px] text-slate-400">Avg Pos {searchSummary ? searchSummary.average_position : "—"}</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-blue-50/50 border border-blue-200/60">
-            <span className="text-[11px] font-semibold text-blue-700 uppercase tracking-wider">AI Overviews</span>
-            <div className="text-2xl font-black text-blue-900 mt-1">
-              {searchSummary ? searchSummary.total_aio_impressions.toLocaleString() : "—"}
-            </div>
-            <span className="text-[11px] text-blue-600 font-medium">AIO Search Queries</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-purple-50/50 border border-purple-200/60">
-            <span className="text-[11px] font-semibold text-purple-700 uppercase tracking-wider">AI Referrals</span>
-            <div className="text-2xl font-black text-purple-900 mt-1">
-              {searchSummary ? searchSummary.total_ai_sessions.toLocaleString() : "—"}
-            </div>
-            <span className="text-[11px] text-purple-600 font-medium">{searchSummary ? `${searchSummary.ai_session_share_pct}%` : "—"} of total traffic</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/60">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Engaged AI Sessions</span>
-            <div className="text-2xl font-black text-slate-900 mt-1">
-              {searchSummary ? searchSummary.ai_engaged_sessions.toLocaleString() : "—"}
-            </div>
-            <span className="text-[11px] text-slate-400">{searchSummary ? `${searchSummary.ai_conversions} conversions` : "—"}</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200/60">
-            <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">
-              {searchSummary?.is_synthetic ? "Synthetic / Demo Est." : "Conversions"}
-            </span>
-            <div className="text-2xl font-black text-emerald-900 mt-1">
-              {searchSummary
-                ? searchSummary.is_synthetic
-                  ? `$${searchSummary.estimated_referral_value_usd.toLocaleString()}`
-                  : searchSummary.ai_conversions.toLocaleString()
-                : "0"}
-            </div>
-            <span className="text-[11px] text-emerald-600 font-medium">
-              {searchSummary?.is_synthetic ? "Synthetic/Demo Only" : "Measured GA4 Conversions"}
-            </span>
-          </div>
-        </div>
-
-        {/* Disclaimer Caveat Banner */}
-        <div className="flex items-start gap-2.5 p-3.5 bg-amber-50/80 border border-amber-200/70 rounded-xl text-xs text-amber-900">
-          <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            <strong className="font-semibold">Attribution Undercount Caveat:</strong> {searchSummary?.attribution_disclaimer || "AI referrals typically undercount due to in-app webviews and referrer stripping."}
-          </p>
-        </div>
-
-        {/* Timeseries Dual Chart */}
-        <div className="bg-slate-50/60 border border-slate-200/70 rounded-xl p-5">
-          <h4 className="text-sm font-bold text-slate-900 mb-4">
-            Organic Search Clicks vs. AI Referral Visits
-          </h4>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={searchTimeseries} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="clicksGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="aiGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="day" stroke="#94a3b8" fontSize={11} tickFormatter={(val) => val.slice(5)} />
-                <YAxis stroke="#94a3b8" fontSize={11} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: "#0f172a", borderRadius: "8px", border: "none", color: "#fff", fontSize: "12px" }}
-                />
-                <Legend />
-                <Area type="monotone" dataKey="clicks" name="GSC Organic Clicks" stroke="#3b82f6" fillOpacity={1} fill="url(#clicksGrad)" />
-                <Area type="monotone" dataKey="ai_sessions" name="GA4 AI Referral Visits" stroke="#8b5cf6" fillOpacity={1} fill="url(#aiGrad)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Bottom Split: AI Referral Engines & Top Organic Queries */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* AI Engines Split */}
-          <div className="border border-slate-200/70 rounded-xl p-5">
-            <h4 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
-              <Share2 className="w-4 h-4 text-purple-600" />
-              Generative AI Referral Breakdown
-            </h4>
-            {aiReferrals.length === 0 ? (
-              <p className="text-xs text-slate-400 py-6 text-center">No AI referrers logged in this period.</p>
-            ) : (
-              <div className="space-y-3">
-                {aiReferrals.map((ref, idx) => (
-                  <div key={idx} className="flex items-center justify-between p-3 rounded-lg bg-slate-50/70 border border-slate-200/40 text-xs">
-                    <div>
-                      <span className="font-semibold text-slate-900 capitalize">{ref.engine}</span>
-                      <span className="text-slate-400 ml-1.5 font-mono">({ref.source})</span>
-                    </div>
-                    <div className="flex items-center gap-4">
-                      <span className="text-slate-600 font-medium">{ref.sessions} sessions</span>
-                      <span className="px-2 py-0.5 rounded-full font-bold bg-purple-100 text-purple-800">
-                        {ref.share_of_ai_pct}%
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+        {!searchSummary?.connected && !searchSummary?.is_synthetic ? (
+          <div className="p-8 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 space-y-3">
+            <Search className="w-8 h-8 text-slate-300 mx-auto" />
+            <h4 className="text-sm font-semibold text-slate-800">Google Search Console &amp; GA4 Not Connected</h4>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Real websites show no synthetic search charts until a Google Service Account or read-only OAuth property is connected.
+            </p>
+            {clientId && (
+              <Link
+                href={`/ops/websites/${clientId}#step-google`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                <Link2 className="w-3.5 h-3.5" /> Connect Google in Website Setup →
+              </Link>
             )}
           </div>
+        ) : (
+          <>
+            {/* Search Performance KPI Grid (each metric states exact window & source) */}
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+              <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/60">
+                <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Organic Clicks</span>
+                <div className="text-2xl font-black text-slate-900 mt-1">
+                  {searchSummary ? searchSummary.total_clicks.toLocaleString() : "—"}
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  GSC · {searchSummary?.days || days}d window
+                </span>
+              </div>
 
-          {/* Top Organic Queries */}
-          <div className="border border-slate-200/70 rounded-xl p-5">
-            <h4 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
-              <Compass className="w-4 h-4 text-blue-600" />
-              Search Queries &amp; AI Prompt Alignment
-            </h4>
-            {searchQueries.length === 0 ? (
-              <p className="text-xs text-slate-400 py-6 text-center">No search queries synchronized yet.</p>
-            ) : (
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                {searchQueries.map((q, idx) => (
-                  <div key={idx} className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50/70 border border-slate-200/40 text-xs">
-                    <div className="flex items-center gap-2 max-w-xs truncate">
-                      <span className="font-medium text-slate-900 truncate">{q.query}</span>
-                      {q.is_tracked_prompt && (
-                        <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 font-semibold rounded text-[10px] shrink-0">
-                          Tracked Prompt
-                        </span>
-                      )}
+              <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/60">
+                <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Impressions</span>
+                <div className="text-2xl font-black text-slate-900 mt-1">
+                  {searchSummary ? searchSummary.total_impressions.toLocaleString() : "—"}
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  GSC Avg Pos {searchSummary ? searchSummary.average_position : "—"} · {searchSummary?.days || days}d
+                </span>
+              </div>
+
+              <div className="p-4 rounded-xl bg-blue-50/50 border border-blue-200/60">
+                <span className="text-[11px] font-semibold text-blue-700 uppercase tracking-wider">Avg CTR</span>
+                <div className="text-2xl font-black text-blue-900 mt-1">
+                  {searchSummary ? `${(searchSummary.average_ctr * 100).toFixed(2)}%` : "—"}
+                </div>
+                <span className="text-[11px] text-blue-600 font-medium">GSC · {searchSummary?.days || days}d</span>
+              </div>
+
+              <div className="p-4 rounded-xl bg-purple-50/50 border border-purple-200/60">
+                <span className="text-[11px] font-semibold text-purple-700 uppercase tracking-wider">AI Referrals</span>
+                <div className="text-2xl font-black text-purple-900 mt-1">
+                  {searchSummary ? searchSummary.total_ai_sessions.toLocaleString() : "—"}
+                </div>
+                <span className="text-[11px] text-purple-600 font-medium">
+                  GA4 ({searchSummary ? `${searchSummary.ai_session_share_pct}%` : "—"}) · {searchSummary?.days || days}d
+                </span>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/60">
+                <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Engaged AI Sessions</span>
+                <div className="text-2xl font-black text-slate-900 mt-1">
+                  {searchSummary ? searchSummary.ai_engaged_sessions.toLocaleString() : "—"}
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  GA4 · {searchSummary?.days || days}d window
+                </span>
+              </div>
+
+              <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200/60">
+                <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">
+                  {searchSummary?.is_synthetic ? "Synthetic / Demo Est." : "Key Events"}
+                </span>
+                <div className="text-2xl font-black text-emerald-900 mt-1">
+                  {searchSummary
+                    ? searchSummary.is_synthetic
+                      ? `$${searchSummary.estimated_referral_value_usd.toLocaleString()}`
+                      : searchSummary.ai_conversions.toLocaleString()
+                    : "0"}
+                </div>
+                <span className="text-[11px] text-emerald-600 font-medium">
+                  {searchSummary?.is_synthetic ? "Synthetic/Demo Only" : `GA4 Key Events · ${searchSummary?.days || days}d`}
+                </span>
+              </div>
+            </div>
+
+            {/* Disclaimer Caveat Banner */}
+            <div className="flex items-start gap-2.5 p-3.5 bg-amber-50/80 border border-amber-200/70 rounded-xl text-xs text-amber-900">
+              <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                <strong className="font-semibold">AI Referral Undercounting Notice:</strong>{" "}
+                {searchSummary?.attribution_disclaimer || "AI referral traffic is undercounted due to in-app webviews and stripped referrers."}
+              </p>
+            </div>
+
+            {/* Timeseries Dual Chart with Content Publish Markers */}
+            <div className="bg-slate-50/60 border border-slate-200/70 rounded-xl p-5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold text-slate-900">
+                  GSC Clicks &amp; Impressions with Content Publish Markers
+                </h4>
+                <span className="text-[11px] text-slate-500">
+                  Dashed green lines mark dates when Footnote articles published ({searchSummary?.date_from} → {searchSummary?.date_to})
+                </span>
+              </div>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={searchTimeseries} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="clicksGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
+                        <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id="imprGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.22} />
+                        <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="day" stroke="#94a3b8" fontSize={11} tickFormatter={(val) => String(val).slice(5)} />
+                    <YAxis yAxisId="left" stroke="#94a3b8" fontSize={11} />
+                    <YAxis yAxisId="right" orientation="right" stroke="#94a3b8" fontSize={11} />
+                    <Tooltip
+                      contentStyle={{ backgroundColor: "#0f172a", borderRadius: "8px", border: "none", color: "#fff", fontSize: "12px" }}
+                      formatter={(value, name) => [value ?? 0, name]}
+                    />
+                    <Legend />
+                    {searchTimeseries
+                      .filter((pt) => (pt.published_count ?? 0) > 0)
+                      .map((pt) => (
+                        <ReferenceLine
+                          key={pt.day}
+                          yAxisId="left"
+                          x={pt.day}
+                          stroke="#10b981"
+                          strokeDasharray="4 4"
+                          label={{ value: "Published", position: "top", fontSize: 10, fill: "#047857" }}
+                        />
+                      ))}
+                    <Area yAxisId="left" type="monotone" dataKey="clicks" name="GSC Clicks" stroke="#3b82f6" fillOpacity={1} fill="url(#clicksGrad)" />
+                    <Area yAxisId="right" type="monotone" dataKey="impressions" name="GSC Impressions" stroke="#0284c7" fillOpacity={1} fill="url(#imprGrad)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Bottom Split: AI Referral Sessions Chart + Editable Rules & Top Organic Queries */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* AI Engines Split + Rule Editor */}
+              <div className="border border-slate-200/70 rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Share2 className="w-4 h-4 text-purple-600" />
+                    AI Referral Sessions by Source (GA4 · {searchSummary?.days || days}d)
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setShowRuleEditor((v) => !v)}
+                    className="text-xs font-medium text-blue-600 hover:underline"
+                  >
+                    {showRuleEditor ? "Hide Regex Rules" : "Edit Regex Rules"}
+                  </button>
+                </div>
+
+                {showRuleEditor && (
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+                    <div className="font-semibold text-slate-800">Editable AI Referrer Patterns (ai_referral_daily)</div>
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {aiRules.map((rule) => (
+                        <div key={rule.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded border border-slate-200">
+                          <div className="truncate">
+                            <span className="font-semibold text-slate-900">{rule.engine}</span>{" "}
+                            <code className="text-[11px] text-slate-500">{rule.pattern}</code>
+                            {rule.is_override && <span className="ml-1.5 text-[10px] text-blue-700 font-semibold">(custom)</span>}
+                          </div>
+                          {rule.is_override && clientId && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await searchAnalyticsApi.deleteAIRule(clientId, rule.id);
+                                await loadData(clientId, days);
+                              }}
+                              className="text-[11px] text-rose-600 hover:underline shrink-0"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                    <div className="flex items-center gap-3 shrink-0 text-slate-500 font-mono">
-                      <span>{q.clicks} clicks</span>
-                      <span>Pos #{q.position}</span>
+                    <div className="flex gap-2">
+                      <input
+                        value={ruleEngine}
+                        onChange={(e) => setRuleEngine(e.target.value)}
+                        placeholder="engine (e.g. mistral)"
+                        className="w-28 rounded border border-slate-200 px-2 py-1"
+                      />
+                      <input
+                        value={rulePattern}
+                        onChange={(e) => setRulePattern(e.target.value)}
+                        placeholder="regex (e.g. (chat\\.mistral\\.ai))"
+                        className="flex-1 rounded border border-slate-200 px-2 py-1 font-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingRule || !ruleEngine.trim() || !rulePattern.trim() || !clientId}
+                        onClick={async () => {
+                          if (!clientId) return;
+                          setSavingRule(true);
+                          try {
+                            await searchAnalyticsApi.upsertAIRule(clientId, {
+                              engine: ruleEngine,
+                              pattern: rulePattern,
+                              is_enabled: true,
+                            });
+                            setRulePattern("");
+                            await loadData(clientId, days);
+                          } finally {
+                            setSavingRule(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold disabled:opacity-50"
+                      >
+                        Save
+                      </button>
                     </div>
                   </div>
-                ))}
+                )}
+
+                {aiReferrals.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-6 text-center">No AI referrers logged in this period.</p>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="h-40 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={aiReferrals} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                          <XAxis dataKey="source" stroke="#94a3b8" fontSize={10} />
+                          <YAxis stroke="#94a3b8" fontSize={10} />
+                          <Tooltip />
+                          <Bar dataKey="sessions" name="AI Sessions" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                    {aiReferrals.map((ref, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-3 rounded-lg bg-slate-50/70 border border-slate-200/40 text-xs">
+                        <div>
+                          <span className="font-semibold text-slate-900 capitalize">{ref.engine}</span>
+                          <span className="text-slate-400 ml-1.5 font-mono">({ref.source})</span>
+                        </div>
+                        <div className="flex items-center gap-4">
+                          <span className="text-slate-600 font-medium">{ref.sessions} sessions</span>
+                          <span className="px-2 py-0.5 rounded-full font-bold bg-purple-100 text-purple-800">
+                            {ref.share_of_ai_pct}%
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </div>
+
+              {/* Top Organic Queries */}
+              <div className="border border-slate-200/70 rounded-xl p-5">
+                <h4 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-blue-600" />
+                  Top Queries Aligned to Tracked Prompts (GSC · {searchSummary?.days || days}d)
+                </h4>
+                {searchQueries.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-6 text-center">No search queries synchronized yet.</p>
+                ) : (
+                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                    {searchQueries.map((q, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50/70 border border-slate-200/40 text-xs">
+                        <div className="flex items-center gap-2 max-w-xs truncate">
+                          <span className="font-medium text-slate-900 truncate">{q.query}</span>
+                          {q.is_tracked_prompt && (
+                            <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 font-semibold rounded text-[10px] shrink-0">
+                              Tracked Prompt
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0 text-slate-500 font-mono">
+                          <span>{q.clicks} clicks</span>
+                          <span>Pos #{q.position}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </section>
   );
