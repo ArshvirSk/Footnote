@@ -62,6 +62,9 @@ class Seeds(BaseModel):
     domain: str
     industry: str | None = None
     country: str | None = None
+    language: str = "en"
+    city: str | None = None
+    currency: str = "USD"
     aliases: list[str] = []
     products: list[str] = []
     positioning: str | None = None
@@ -98,7 +101,11 @@ def _norm(text_value: str) -> str:
 async def load_seeds(db: AsyncSession, client_id: str) -> Seeds:
     client = (
         await db.execute(
-            text("SELECT name, primary_domain, industry, country FROM clients WHERE id = :cid"),
+            text(
+                "SELECT name, primary_domain, industry, country, "
+                "COALESCE(language, 'en') AS language, city, COALESCE(currency, 'USD') AS currency "
+                "FROM clients WHERE id = :cid"
+            ),
             {"cid": client_id},
         )
     ).first()
@@ -171,7 +178,11 @@ async def load_seeds(db: AsyncSession, client_id: str) -> Seeds:
     icp_text: str | None = None
     if profile is not None:
         raw_products = profile.products or []
-        products = [str(p) for p in raw_products if isinstance(p, str) and p.strip()]
+        for p in raw_products:
+            if isinstance(p, str) and p.strip():
+                products.append(p.strip())
+            elif isinstance(p, dict) and str(p.get("name") or "").strip():
+                products.append(str(p["name"]).strip())
         icp = profile.icp
         if isinstance(icp, dict):
             icp_text = " ".join(str(v) for v in icp.values() if isinstance(v, str)).strip() or None
@@ -183,6 +194,9 @@ async def load_seeds(db: AsyncSession, client_id: str) -> Seeds:
         domain=client.primary_domain,
         industry=client.industry,
         country=client.country,
+        language=client.language or "en",
+        city=client.city,
+        currency=client.currency or "USD",
         aliases=aliases,
         products=products,
         positioning=profile.positioning if profile is not None else None,
@@ -247,54 +261,62 @@ def render_candidates(seeds: Seeds, limit: int) -> list[Candidate]:
             )
         )
 
-    # ── Decision stage: the queries closest to a buying decision ──
+    # ── Decision stage: best X for Y, pricing, X vs Y, alternatives ──
+    loc_suffix = f" in {seeds.city}" if seeds.city else ""
+    cur_hint = f" ({seeds.currency})" if seeds.currency and seeds.currency != "USD" else ""
     if category:
-        add(f"Best {category} companies", "decision", 85,
-            f"Decision-stage: 'best <category>' queries are what buyers ask AI right before choosing ({category}).")
-        add(f"Top rated {category} providers", "decision", 80,
-            f"Decision-stage: shortlist query for {category}.")
-        add(f"How much do {category} cost", "decision", 60,
-            f"Decision-stage: pricing questions signal an active evaluation of {category}.")
-        add("Alternatives to " + (seeds.competitors[0].name if seeds.competitors else category),
-            "decision", 70,
-            "Decision-stage: alternatives queries surface competitor-led shortlists where the brand must appear.")
-    add(f"{brand} reviews", "decision", 70,
+        add(f"Best {category}{loc_suffix}", "decision", 85,
+            f"Decision-stage (best X for Y): shortlist query buyers ask AI before choosing ({category}).")
+        add(f"Top rated {category} brands and providers{loc_suffix}", "decision", 80,
+            f"Decision-stage (best X for Y): shortlist query for {category}.")
+        add(f"{category} pricing and cost{cur_hint}", "decision", 65,
+            f"Decision-stage (pricing): pricing/cost questions signal active buying intent for {category}.")
+        add("Alternatives to " + (seeds.competitors[0].name if seeds.competitors else brand),
+            "decision", 72,
+            "Decision-stage (alternatives): alternatives queries surface competitor-led shortlists where the brand must appear.")
+    add(f"{brand} reviews and buyer feedback", "decision", 70,
         "Decision-stage: buyers ask for reviews of the brand by name before committing.")
-    add(f"Is {brand} a good choice", "decision", 65,
+    add(f"Is {brand} a good choice for {category or 'buyers'}?", "decision", 65,
         "Decision-stage: direct validation query about the brand.")
+    add(f"{brand} pricing plans and cost{cur_hint}", "decision", 68,
+        "Decision-stage (pricing): direct pricing check by buyers ready to purchase.")
+    add(f"Top alternatives to {brand}", "decision", 74,
+        "Decision-stage (alternatives): buyers comparing alternatives to the brand.")
 
     for comp in seeds.competitors[:_MAX_COMPETITOR_TEMPLATES]:
-        add(f"{brand} vs {comp.name}", "decision", 75,
-            f"Decision-stage: head-to-head comparison query naming the brand and competitor '{comp.name}'.")
-    for comp in seeds.competitors[1:_MAX_COMPETITOR_TEMPLATES + 1]:
-        add(f"Alternatives to {comp.name}", "decision", 70,
-            f"Decision-stage: buyers switching away from '{comp.name}' are in-market leads.")
+        add(f"{brand} vs {comp.name}", "decision", 78,
+            f"Decision-stage (X vs Y): head-to-head comparison naming '{brand}' and '{comp.name}'.")
+    for comp in seeds.competitors[:_MAX_COMPETITOR_TEMPLATES]:
+        add(f"Alternatives to {comp.name}", "decision", 72,
+            f"Decision-stage (alternatives): buyers switching from '{comp.name}'.")
 
-    # ── Consideration stage: narrowing options ──
+    # ── Consideration stage: how to, best X for persona, evaluations ──
     if category:
-        add(f"How to choose a {category}", "consideration", 55,
-            f"Consideration-stage: 'how to choose' queries are comparison research for {category}.")
-        add(f"What to look for when hiring {category}", "consideration", 50,
-            f"Consideration-stage: vendor evaluation checklist query for {category}.")
+        add(f"How to choose the best {category}", "consideration", 58,
+            f"Consideration-stage (how to): evaluation guide query for {category}.")
+        add(f"How to evaluate {category} before buying", "consideration", 54,
+            f"Consideration-stage (how to): buyer checklist query for {category}.")
+        add(f"What to compare when picking {category}{loc_suffix}", "consideration", 52,
+            f"Consideration-stage: comparison criteria query for {category}.")
     for persona in seeds.personas[:_MAX_PERSONA_TEMPLATES]:
         if category:
             add(f"Best {category} for {persona.name}", "consideration", 75,
-                f"Consideration-stage: persona '{persona.name}' shortlist query (bound to that persona).",
+                f"Consideration-stage (best X for Y): tailored to persona '{persona.name}'.",
                 persona_id=persona.id)
         elif persona.description:
-            add(f"What should a {persona.name} look for", "consideration", 50,
-                f"Consideration-stage: persona '{persona.name}' research query (bound to that persona).",
+            add(f"How a {persona.name} should choose {brand}", "consideration", 50,
+                f"Consideration-stage (how to): persona '{persona.name}' research query.",
                 persona_id=persona.id)
 
-    # ── Awareness stage: top-of-funnel education ──
+    # ── Awareness stage: educational & how-to ──
     if category:
-        add(f"What is {category}", "awareness", 30,
-            f"Awareness-stage: definition query for {category}; high volume, lower intent.")
+        add(f"What is {category} and how does it work?", "awareness", 35,
+            f"Awareness-stage (how to): introductory discovery query for {category}.")
         add(f"{category} trends in {year}", "awareness", 35,
             f"Awareness-stage: trend query for {category} in {year}.")
         if seeds.icp:
-            add(f"Why {category} matter for {seeds.icp[:80]}", "awareness", 40,
-                "Awareness-stage: problem-aware query framed around the ideal customer profile.")
+            add(f"Best {category} for {seeds.icp[:80]}", "awareness", 48,
+                "Awareness-stage (best X for Y): framed around the brand's target audience.")
 
     # De-duplicate against what is already tracked (and within the batch).
     seen = {_norm(t) for t in seeds.existing_prompts}

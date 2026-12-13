@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -127,15 +129,47 @@ def classify_domain(domain: str) -> str:
 # ───────────── Fuzzy brand/competitor mention detection ─────────────
 
 _LEGAL_SUFFIX = re.compile(
-    r"\b(?:pvt\.?|private|ltd\.?|llc|inc\.?|corp\.?|corporation|co\.?|company|gmbh|plc|s\.?a\.?|bv)\b\.?",
+    r"(?<!\w)(?:pvt\.?|private|ltd\.?|llc|inc\.?|corp\.?|corporation|co\.?|company|gmbh|plc|s\.?a\.?|bv|kk|sas|ag)(?!\w)\.?",
     re.IGNORECASE,
 )
-_NON_ALNUM = re.compile(r"[^a-z0-9]+")
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_NON_WORD = re.compile(r"[^\w]+", re.UNICODE)
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?\u3002\uff01\uff1f])\s*")
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+
+# Single common English words that frequently appear as non-brand nouns/verbs.
+# Matches for these require domain, legal-suffix, context, or mid-sentence Proper-Noun cues.
+_AMBIGUOUS_SINGLE_WORDS = {
+    "apple", "stripe", "target", "square", "compass", "orbit", "beacon", "harbor",
+    "loom", "linear", "notion", "segment", "monday", "slack", "zoom", "bolt",
+    "mint", "delta", "summit", "aura", "spark", "sage", "bloom", "drift",
+    "anchor", "craft", "front", "pitch", "level", "frame", "prime", "relay",
+}
+
+_BRAND_COMMERCIAL_CUE = re.compile(
+    r"\b(?:platform|software|app|apps|api|apis|sdk|cloud|payments?|checkout|store|"
+    r"pricing|plan|plans|subscription|account|tools?|provider|vendor|company|brand|"
+    r"alternatives?|vs\.?|versus|review|reviews|integration|integrations|service|services|"
+    r"hardware|device|devices|ios|mac|ecommerce)\b|[®™]|'s\b",
+    re.IGNORECASE,
+)
+
+_NON_BRAND_COLLOCATIONS = re.compile(
+    r"\b(?:apple\s+(?:pie|juice|cider|tree|trees|orchard|tart|slices?)|fresh\s+apple|red\s+apple|"
+    r"green\s+apple|an\s+apple|blue\s+stripe|red\s+stripe|pinstripe|stripe\s+shirt|striped|"
+    r"sales\s+target|revenue\s+target|target\s+(?:audience|market|group|date|price|metric|goal)|"
+    r"on\s+target|hit\s+(?:the|its|our)\s+target)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_accents(value: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", value)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
 
 
 def _normalize(text: str) -> str:
-    return _NON_ALNUM.sub(" ", text.casefold()).strip()
+    folded = _strip_accents(unicodedata.normalize("NFKC", text)).replace("_", " ")
+    return _NON_WORD.sub(" ", folded.casefold()).strip()
 
 
 def _sentence_variants(text: str) -> list[tuple[str, str]]:
@@ -148,27 +182,90 @@ def _sentence_variants(text: str) -> list[tuple[str, str]]:
     return out
 
 
+def _word_tokens(value: str) -> list[str]:
+    cleaned = _strip_accents(unicodedata.normalize("NFKC", value)).replace("_", " ")
+    return [w for w in _NON_WORD.split(cleaned.casefold()) if w]
+
+
+def _is_cjk(value: str) -> bool:
+    return bool(_CJK_RE.search(value))
+
+
 def _name_patterns(name: str) -> list[re.Pattern[str]]:
-    """Word-boundary patterns for a name: exact, plural-tolerant, separator-free.
+    """Boundary-safe patterns for exact, plural-tolerant, separator-free, and accented variants.
 
     ``Northwind Advisory`` matches "Northwind Advisory", "Northwind-Advisory" and
     "NorthwindAdvisory"; legal suffixes are optional so "Acme Corp" matches
-    "Acme Corporation".
+    "Acme Corporation". Supports accented Unicode and CJK scripts cleanly.
     """
-    cleaned = name.strip()
+    cleaned = unicodedata.normalize("NFKC", name).strip()
     if not cleaned:
         return []
-    words = [w for w in _NON_ALNUM.split(cleaned.casefold()) if w]
+    if _is_cjk(cleaned):
+        raw_no_space = re.sub(r"\s+", "", cleaned)
+        return [
+            re.compile(re.escape(cleaned), re.IGNORECASE),
+            re.compile(re.escape(raw_no_space), re.IGNORECASE),
+        ]
+    words = _word_tokens(cleaned)
     if not words:
         return []
-    # tolerate plural/singular on each word, and any separator (incl. none)
     body = r"[\s\-_\.]*".join(rf"{re.escape(w)}s?" for w in words)
     suffix = _LEGAL_SUFFIX.pattern
-    patterns = [
-        re.compile(rf"\b{body}\b", re.IGNORECASE),
-        re.compile(rf"\b{body}[\s\-_\.]*{suffix}", re.IGNORECASE),
+    return [
+        re.compile(rf"(?<!\w){body}(?!\w)", re.IGNORECASE),
+        re.compile(rf"(?<!\w){body}[\s\-_\.]*{suffix}", re.IGNORECASE),
     ]
-    return patterns
+
+
+def _is_disambiguated(
+    match_text: str,
+    match_start: int,
+    sentence: str,
+    full_text: str,
+    *,
+    domain: str | None = None,
+    context_terms: Iterable[str] | None = None,
+) -> bool:
+    """Disambiguate common single-word brand names using domain, case, and context cues."""
+    tokens = _word_tokens(_LEGAL_SUFFIX.sub(" ", match_text))
+    if len(tokens) != 1 or tokens[0] not in _AMBIGUOUS_SINGLE_WORDS:
+        return True
+
+    # Explicit non-brand idiom/collocation check wins unless domain is directly cited
+    dom_norm = normalize_domain(f"https://{domain}") if domain and "://" not in domain else (
+        normalize_domain(domain) if domain else ""
+    )
+    has_domain_cue = bool(dom_norm and dom_norm != "unknown" and dom_norm in full_text.casefold())
+    if has_domain_cue:
+        return True
+
+    if _NON_BRAND_COLLOCATIONS.search(sentence):
+        return False
+
+    # Legal suffix attached ("Apple Inc.", "Stripe LLC") -> unambiguous
+    if _LEGAL_SUFFIX.search(match_text):
+        return True
+
+    # Caller context terms (product/category keywords >= 3 chars)
+    sent_fold = _strip_accents(sentence).casefold()
+    if context_terms:
+        for term in context_terms:
+            for tok in _word_tokens(term):
+                if len(tok) >= 3 and re.search(rf"(?<!\w){re.escape(tok)}(?!\w)", sent_fold):
+                    return True
+
+    # Commercial/product/comparison cue in the same sentence with capitalized token
+    is_capitalized = bool(match_text and match_text[0].isupper())
+    if not is_capitalized:
+        return False
+    if _BRAND_COMMERCIAL_CUE.search(sentence):
+        return True
+
+    # Mid-sentence Proper-Noun (not just sentence-initial word) with another Proper Noun or brand list
+    stripped_prefix = sentence[: max(0, match_start)].strip()
+    is_mid_sentence = bool(stripped_prefix) and not stripped_prefix.endswith((".", "!", "?"))
+    return bool(is_mid_sentence)
 
 
 def _fuzzy_word_match(name_words: list[str], sentence_words: list[str]) -> bool:
@@ -218,35 +315,68 @@ class MentionMatch(BaseModel):
     excerpt: str
 
 
-def find_mention(text: str, *names: str) -> MentionMatch | None:
-    """Find the first mention of any name/alias in ``text`` (exact then fuzzy).
+def find_mention(
+    text: str,
+    *names: str,
+    domain: str | None = None,
+    context_terms: Iterable[str] | None = None,
+) -> MentionMatch | None:
+    """Find the first mention of any name/alias in ``text`` (exact, accent-folded, domain, then fuzzy).
 
-    Returns the matched surface name and the sentence containing it, or None.
-    Used for brand detection input and competitor mention detection (FR-12/13).
+    Disambiguates common single-word brands (e.g. "Apple", "Stripe", "Target") using
+    domain and context cues so everyday non-brand words do not produce false positives.
     """
     candidates = sorted({n.strip() for n in names if n and n.strip()}, key=len, reverse=True)
     if not candidates or not text:
         return None
 
     sentences = _SENTENCE_SPLIT.split(text)
-    normalized_sentences = _sentence_variants(text)
+    folded_text = _strip_accents(unicodedata.normalize("NFKC", text))
 
     for name in candidates:
         for pattern in _name_patterns(name):
-            match = pattern.search(text)
-            if match:
-                # sentence containing the match
-                excerpt = next(
-                    (s for s in sentences if match.group(0).casefold() in s.casefold()),
-                    match.group(0),
-                )
-                return MentionMatch(name=name, excerpt=excerpt.strip()[:500])
+            for search_target, orig_sentences in ((text, sentences), (folded_text, sentences)):
+                for match in pattern.finditer(search_target):
+                    # Locate containing sentence cleanly
+                    pos = match.start()
+                    acc = 0
+                    matched_sent = match.group(0)
+                    local_start = 0
+                    for s in orig_sentences:
+                        end_idx = acc + len(s)
+                        if pos <= end_idx + 2:
+                            matched_sent = s
+                            local_start = max(0, pos - acc)
+                            break
+                        acc = end_idx + 1
+                    if _is_disambiguated(
+                        match.group(0),
+                        local_start,
+                        matched_sent,
+                        text,
+                        domain=domain,
+                        context_terms=context_terms,
+                    ):
+                        return MentionMatch(name=name, excerpt=matched_sent.strip()[:500])
+
+    # Explicit owned/competitor domain mention in text (e.g. "Try stripe.com")
+    dom_norm = normalize_domain(f"https://{domain}") if domain and "://" not in domain else (
+        normalize_domain(domain) if domain else ""
+    )
+    if dom_norm and dom_norm != "unknown":
+        dom_pat = re.compile(rf"(?<!\w){re.escape(dom_norm)}(?!\w)", re.IGNORECASE)
+        if dom_pat.search(text):
+            excerpt = next((s for s in sentences if dom_pat.search(s)), dom_norm)
+            return MentionMatch(name=candidates[0], excerpt=excerpt.strip()[:500])
 
     # Fuzzy pass: token-level match with plural + 1-edit tolerance, per sentence.
+    normalized_sentences = _sentence_variants(text)
     for name in candidates:
-        name_words = [w for w in _normalize(_LEGAL_SUFFIX.sub(" ", name)).split() if w]
-        if len(name_words) == 1 and len(name_words[0]) < 5:
-            continue  # short single words are too risky to fuzzy-match
+        if _is_cjk(name):
+            continue
+        name_words = _word_tokens(_LEGAL_SUFFIX.sub(" ", name))
+        if len(name_words) == 1 and (len(name_words[0]) < 5 or name_words[0] in _AMBIGUOUS_SINGLE_WORDS):
+            continue  # short or ambiguous single words never fuzzy-match
         for norm_sentence, original in normalized_sentences:
             if _fuzzy_word_match(name_words, norm_sentence.split()):
                 return MentionMatch(name=name, excerpt=original.strip()[:500])
@@ -303,40 +433,36 @@ _NEGATIVE = re.compile(
 
 
 def _mention_pattern(*names: str) -> re.Pattern[str] | None:
-    """Word-boundary pattern for the brand and its aliases (longest first)."""
+    """Boundary-safe pattern for the brand and its aliases (longest first)."""
     cleaned = sorted({n.strip() for n in names if n and n.strip()}, key=len, reverse=True)
     if not cleaned:
         return None
-    alternation = "|".join(re.escape(n) for n in cleaned)
-    return re.compile(rf"\b(?:{alternation})\b", re.IGNORECASE)
+    parts = [re.escape(n) if _is_cjk(n) else rf"(?<!\w){re.escape(n)}(?!\w)" for n in cleaned]
+    return re.compile("|".join(parts), re.IGNORECASE)
 
 
-async def evaluate_mention(text: str, brand_name: str, brand_aliases: list[str]) -> JudgeResult | None:
+async def evaluate_mention(
+    text: str,
+    brand_name: str,
+    brand_aliases: list[str],
+    *,
+    domain: str | None = None,
+    context_terms: Iterable[str] | None = None,
+) -> JudgeResult | None:
     """Rules judge (versioned): sentence-scoped detection of negated
     recommendations, adverse wording, contrast + alternative preference, and
     positive framing. Returns None when the brand is not mentioned at all.
-
-    This is the deterministic judge the golden-set harness gates; the LLM
-    judge (below) reuses its fallback behaviour.
     """
-    pattern = _mention_pattern(brand_name, *brand_aliases)
-    if pattern is None:
+    mention = find_mention(text, brand_name, *brand_aliases, domain=domain, context_terms=context_terms)
+    if mention is None:
         return None
-    match = pattern.search(text)
-    if not match:
-        # Fuzzy pass for alias/brand variants the exact pattern misses.
-        fuzzy = find_mention(text, brand_name, *brand_aliases)
-        if fuzzy is None:
-            return None
-        excerpt_target = fuzzy.excerpt
-        match_surface = fuzzy.name
-    else:
-        match_surface = match.group(0)
-        excerpt_target = ""
+    pattern = _mention_pattern(brand_name, *brand_aliases, mention.name)
+    excerpt_target = mention.excerpt
+    match_surface = mention.name
 
     # Judge the sentences that actually mention the brand.
     sentences = _SENTENCE_SPLIT.split(text)
-    mentioning = [s for s in sentences if pattern.search(s)]
+    mentioning = [s for s in sentences if pattern and pattern.search(s)]
     if not mentioning and excerpt_target:
         mentioning = [excerpt_target]
     context = " ".join(mentioning) if mentioning else text
@@ -431,6 +557,9 @@ async def judge_mention(
     brand_name: str,
     brand_aliases: list[str],
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    domain: str | None = None,
+    context_terms: Iterable[str] | None = None,
 ) -> JudgeResult | None:
     """Configured judge (``JUDGE_MODE``): rules by default, LLM when opted in.
 
@@ -438,13 +567,13 @@ async def judge_mention(
     ``judge_version`` always says which judge actually produced the label.
     """
     if settings.judge_mode != "llm":
-        return await evaluate_mention(text, brand_name, brand_aliases)
+        return await evaluate_mention(text, brand_name, brand_aliases, domain=domain, context_terms=context_terms)
     try:
         result = await _llm_judge(text, brand_name, brand_aliases, transport=transport)
         return result
     except Exception as exc:  # fallback is the contract, never fabricate
         logger.warning("llm_judge_fallback", error=str(exc)[:200])
-        return await evaluate_mention(text, brand_name, brand_aliases)
+        return await evaluate_mention(text, brand_name, brand_aliases, domain=domain, context_terms=context_terms)
 
 
 def judge_version_for(result: JudgeResult | None) -> str | None:
