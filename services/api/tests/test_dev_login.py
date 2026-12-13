@@ -60,9 +60,16 @@ class TestDevLogin:
 
     def test_disabled_in_production(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
         """The endpoint must 404 (not mint tokens) when ENVIRONMENT=production."""
-        monkeypatch.setattr(settings, "environment", "production")
+        from services.api.app.config import Settings
+
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        prod_settings = Settings()
+        assert prod_settings.environment == "production"
+
+        monkeypatch.setattr(settings, "environment", prod_settings.environment)
         res = client.post("/api/v1/auth/dev-login", json={"email": "user_a@test.com"})
         assert res.status_code == 404
+        assert "access_token" not in res.text
 
     def test_me_rejects_missing_token(self, client: TestClient) -> None:
         assert client.get("/api/v1/auth/me").status_code == 401
