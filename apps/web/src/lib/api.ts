@@ -307,6 +307,7 @@ export interface CollectionHealth {
   failures: FailedRun[];
   last_collection_at: string | null;
   mock_mode: boolean;
+  is_demo?: boolean;
   configured_engines?: EngineType[];
 }
 
@@ -933,16 +934,36 @@ export const trackingApi = {
     api.get<DailyMetric[]>(`/clients/${clientId}/metrics/daily?days=${days}`),
 };
 
+export interface BriefOutlineSection {
+  heading: string;
+  points: string[];
+  sources_needed?: string[];
+}
+
+export interface ContentClaim {
+  text?: string;
+  claim?: string;
+  source?: string;
+  status?: string;
+  verified?: boolean;
+  waived?: boolean;
+  verified_by?: string;
+  verified_by_id?: string;
+  verified_at?: string;
+  verification_note?: string;
+  source_used?: string;
+}
+
 export interface ContentBrief {
   id: string;
   client_id: string;
   title: string | null;
   angle: string | null;
-  outline: Array<{ heading: string; points: string[]; sources_needed?: string[] }>;
+  outline: BriefOutlineSection[];
   sources: string[];
   status: string;
   gap_ids: string[];
-  grounding_rules: Record<string, any>;
+  grounding_rules: Record<string, unknown>;
   agent_run_id: string | null;
   created_at: string | null;
   item_count?: number;
@@ -967,21 +988,9 @@ export interface ContentVersion extends ContentVersionSummary {
   content_item_id: string;
   body_md: string;
   body_html: string | null;
-  jsonld: Record<string, any>;
-  meta: Record<string, any>;
-  claims: Array<{
-    text?: string;
-    claim?: string;
-    source?: string;
-    status?: string;
-    verified?: boolean;
-    waived?: boolean;
-    verified_by?: string;
-    verified_by_id?: string;
-    verified_at?: string;
-    verification_note?: string;
-    source_used?: string;
-  }>;
+  jsonld: Record<string, unknown>;
+  meta: Record<string, unknown>;
+  claims: ContentClaim[];
   approval_id?: string | null;
   approval_comment?: string | null;
 }
@@ -990,7 +999,7 @@ export interface ContentItem {
   id: string;
   client_id: string;
   brief_id: string | null;
-  brief?: { id: string; title: string; angle: string; outline: any[]; sources: string[] } | null;
+  brief?: { id: string; title: string; angle: string; outline: BriefOutlineSection[]; sources: string[] } | null;
   type: string;
   slug: string | null;
   status: "idea" | "briefed" | "drafting" | "in_review" | "client_review" | "approved" | "scheduled" | "published" | "refresh_needed" | "archived";
@@ -1091,11 +1100,11 @@ export const contentApi = {
   createBrief: (clientId: string, body: Partial<ContentBrief>) =>
     api.post<{ id: string; status: string; created_at: string }>(`/clients/${clientId}/content/briefs`, body),
   generateBrief: (clientId: string, gapId: string) =>
-    api.post<{ brief_id: string; title: string; outline: any }>(`/clients/${clientId}/content/briefs/generate`, { gap_id: gapId }),
+    api.post<{ brief_id: string; title: string; outline: BriefOutlineSection[] }>(`/clients/${clientId}/content/briefs/generate`, { gap_id: gapId }),
   previewGenerateBrief: (clientId: string, gapId: string) =>
     api.post<ActionPreviewPayload>(`/clients/${clientId}/content/briefs/generate?dry_run=true`, { gap_id: gapId }),
   generateDraft: (clientId: string, briefId: string, itemId?: string) =>
-    api.post<{ content_item_id: string; version_id: string; version_no: number; title: string; body_md: string; claims: any[] }>(
+    api.post<{ content_item_id: string; version_id: string; version_no: number; title: string; body_md: string; claims: ContentClaim[] }>(
       `/clients/${clientId}/content/drafts/generate`,
       { brief_id: briefId, content_item_id: itemId }
     ),
@@ -1108,12 +1117,12 @@ export const contentApi = {
     api.get<ContentVersionSummary[]>(`/clients/${clientId}/content/items/${itemId}/versions`),
   getVersion: (clientId: string, itemId: string, versionId: string) =>
     api.get<ContentVersion>(`/clients/${clientId}/content/items/${itemId}/versions/${versionId}`),
-  createVersion: (clientId: string, itemId: string, body: { title: string; body_md: string; body_html?: string; claims?: any[]; meta?: any }) =>
+  createVersion: (clientId: string, itemId: string, body: { title: string; body_md: string; body_html?: string; claims?: ContentClaim[]; meta?: Record<string, unknown> }) =>
     api.post<{ id: string; version_no: number; word_count: number; reading_time_min: number; status: string }>(
       `/clients/${clientId}/content/items/${itemId}/versions`,
       body
     ),
-  previewCreateVersion: (clientId: string, itemId: string, body: { title: string; body_md: string; body_html?: string; claims?: any[]; meta?: any }) =>
+  previewCreateVersion: (clientId: string, itemId: string, body: { title: string; body_md: string; body_html?: string; claims?: ContentClaim[]; meta?: Record<string, unknown> }) =>
     api.post<ActionPreviewPayload>(
       `/clients/${clientId}/content/items/${itemId}/versions?dry_run=true`,
       body
@@ -1137,8 +1146,8 @@ export const contentApi = {
       verification_note: string;
       source_used?: string;
       unverified_remaining: number;
-      claim: any;
-      claims: any[];
+      claim: ContentClaim;
+      claims: ContentClaim[];
     }>(
       `/clients/${clientId}/content/items/${itemId}/versions/${versionId}/claims/${claimIndex}/verify`,
       body
@@ -1160,7 +1169,7 @@ export interface PublishTarget {
   kind: "wordpress" | "feeds" | "webhook" | "webflow" | "shopify" | "ghost" | string;
   is_default: boolean;
   status: string;
-  config: Record<string, any>;
+  config: Record<string, unknown>;
   last_tested_at?: string;
   last_test_status?: string;
   last_test_error?: string;
@@ -1172,14 +1181,14 @@ export interface PublishTargetCreate {
   name: string;
   kind: string;
   is_default?: boolean;
-  config: Record<string, any>;
+  config: Record<string, unknown>;
 }
 
 export interface PublishTargetTestResponse {
   status: "success" | "failed";
   detail: string;
   latency_ms: number;
-  data?: Record<string, any>;
+  data?: Record<string, unknown>;
 }
 
 export interface PublicationRecord {
@@ -1246,12 +1255,19 @@ export interface TimeseriesPoint {
   citation_share: number;
 }
 
+export interface WonGapProofCitation {
+  engine?: string;
+  rank?: number;
+  url?: string;
+  collected_at?: string;
+}
+
 export interface WonGap {
   id: string;
   prompt_text: string | null;
   gap_type: string;
   closed_at: string | null;
-  proof_citations: any[];
+  proof_citations: WonGapProofCitation[];
   published_url: string | null;
 }
 
@@ -1279,7 +1295,7 @@ export interface RefreshProposal {
   client_id: string;
   content_item_id: string;
   status: "pending" | "approved" | "rejected" | string;
-  reason_json?: Record<string, any>;
+  reason_json?: Record<string, unknown>;
   diff_summary?: string;
   proposed_version_id?: string;
   reviewer_id?: string;
@@ -1385,7 +1401,7 @@ export const outreachApi = {
       `/clients/${clientId}/outreach/discover?days=${days}&min_citations=${minCitations}&dry_run=true`
     ),
   discoverTargets: (clientId: string, days: number = 30, minCitations: number = 3) =>
-    api.post<{ targets_found: number; targets_created: number; top_domains: Array<Record<string, any>> }>(
+    api.post<{ targets_found: number; targets_created: number; top_domains: Array<Record<string, unknown>> }>(
       `/clients/${clientId}/outreach/discover?days=${days}&min_citations=${minCitations}`
     ),
   listTargets: (clientId: string, status?: string) =>
@@ -1419,7 +1435,7 @@ export interface MemoRecord {
   period_end?: string | null;
   title?: string | null;
   status: "draft" | "review" | "approved" | "published" | "rejected" | string;
-  metrics?: Record<string, any> | null;
+  metrics?: Record<string, unknown> | null;
   draft_md?: string | null;
   final_md?: string | null;
   published_at?: string | null;
@@ -1612,7 +1628,7 @@ export interface AuditLogItem {
   action: string;
   entity: string;
   entity_id: string | null;
-  meta: Record<string, any>;
+  meta: Record<string, unknown>;
   at: string;
 }
 
@@ -1747,7 +1763,7 @@ export const adminApi = {
   previewDaemon: (tasks?: string[]) =>
     api.post<ActionPreviewPayload>("/admin/daemon/trigger?dry_run=true", { tasks }),
   triggerDaemon: (tasks?: string[]) =>
-    api.post<{ cycle_status: string; executed_at: string; tasks: Record<string, any> }>("/admin/daemon/trigger", {
+    api.post<{ cycle_status: string; executed_at: string; tasks: Record<string, unknown> }>("/admin/daemon/trigger", {
       tasks,
     }),
   getMaintenanceTables: () => api.get<Record<string, number>>("/admin/maintenance/tables"),
@@ -1809,7 +1825,7 @@ export interface ExecutiveReportItem {
   client_id: string;
   title: string;
   report_type: string;
-  metrics_summary: Record<string, any>;
+  metrics_summary: Record<string, unknown>;
   storage_url?: string;
   created_at?: string;
 }
@@ -1921,6 +1937,6 @@ export const integrationsApi = {
   getStatus: (clientId: string) =>
     api.get<IntegrationStatus[]>(`/clients/${clientId}/integrations/status`),
   connectDemo: (clientId: string) =>
-    api.post<{ status: string; details: any }>(`/clients/${clientId}/integrations/connect-demo`, {}),
+    api.post<{ status: string; details: Record<string, unknown> }>(`/clients/${clientId}/integrations/connect-demo`, {}),
 };
 

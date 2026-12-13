@@ -89,7 +89,7 @@ function CollectionHealthPanel({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {health.mock_mode && (
+          {health.mock_mode && health.is_demo && (
             <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
               Mock collection (no API keys)
             </span>
@@ -99,16 +99,25 @@ function CollectionHealthPanel({
               {health.mock_runs} simulated runs
             </span>
           )}
-          <ActionButton
-            label="Simulate Demo Collection"
-            kind="DO"
-            variant="soft"
-            size="xs"
-            busy={running}
-            whatThisDoes="Queues simulated (-mock) answer runs without calling paid LLM APIs."
-            onPreview={clientId ? () => collectionApi.previewRunNow(clientId, undefined, true) : undefined}
-            onRun={onSimulate}
-          />
+          {health.is_demo ? (
+            <ActionButton
+              label="Simulate Demo Collection"
+              kind="DO"
+              variant="soft"
+              size="xs"
+              busy={running}
+              whatThisDoes="Queues simulated (-mock) answer runs without calling paid LLM APIs."
+              onPreview={clientId ? () => collectionApi.previewRunNow(clientId, undefined, true) : undefined}
+              onRun={onSimulate}
+            />
+          ) : (
+            <span
+              className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"
+              title="Simulated (-mock) collection is disabled on real non-demo websites."
+            >
+              Live API only (real website)
+            </span>
+          )}
           <ActionButton
             label={running ? "Collecting…" : "Run Live Collection"}
             kind="DO"

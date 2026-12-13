@@ -225,19 +225,19 @@ export default function PublishTargetsPanel({ clientId }: Props) {
                   <div className="text-xs text-slate-500 font-mono flex items-center gap-3">
                     {target.kind === "wordpress" && (
                       <>
-                        <span>Endpoint: {target.config.endpoint || target.config.url || "Not set"}</span>
-                        <span>User: {target.config.username || "—"}</span>
-                        <span>Key: {target.config.app_password || "••••••••"}</span>
+                        <span>Endpoint: {String(target.config.endpoint || target.config.url || "Not set")}</span>
+                        <span>User: {String(target.config.username || "—")}</span>
+                        <span>Key: {String(target.config.app_password || "••••••••")}</span>
                       </>
                     )}
                     {target.kind === "feeds" && (
                       <>
-                        <span>Mount: {target.config.mount_path || "/feeds"}</span>
-                        {target.config.custom_domain && <span>Domain: {target.config.custom_domain}</span>}
+                        <span>Mount: {String(target.config.mount_path || "/feeds")}</span>
+                        {Boolean(target.config.custom_domain) && <span>Domain: {String(target.config.custom_domain)}</span>}
                       </>
                     )}
                     {target.kind === "webhook" && (
-                      <span>URL: {target.config.webhook_url || target.config.url}</span>
+                      <span>URL: {String(target.config.webhook_url || target.config.url || "")}</span>
                     )}
                   </div>
 

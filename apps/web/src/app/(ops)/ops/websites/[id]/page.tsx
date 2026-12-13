@@ -237,17 +237,21 @@ export default function WebsiteSetupStepperPage() {
           busy={calibrating}
           icon={<Sparkles className="w-4 h-4" />}
           whatThisDoes="Runs missing setup steps in one guided flow (profile, personas, 25 prompts, site audit, optional simulated baseline)."
-          optionToggle={{
-            label: "Include simulated data (run mock baseline answers without live LLM API cost)",
-            description: "Useful for evaluating dashboards before enabling paid engine keys.",
-            checked: useSimulated,
-            onChange: setUseSimulated,
-          }}
+          optionToggle={
+            client.is_demo
+              ? {
+                  label: "Include simulated data (run mock baseline answers without live LLM API cost)",
+                  description: "Useful for evaluating dashboards before enabling paid engine keys.",
+                  checked: useSimulated,
+                  onChange: setUseSimulated,
+                }
+              : undefined
+          }
           onPreview={() =>
             websites.previewAutoCalibrate(clientId, {
               target_prompts: 25,
               run_audit: true,
-              run_mock_baseline: useSimulated,
+              run_mock_baseline: client.is_demo ? useSimulated : false,
             })
           }
           onRun={async () => {
@@ -257,7 +261,7 @@ export default function WebsiteSetupStepperPage() {
               const res = await websites.autoCalibrate(clientId, {
                 target_prompts: 25,
                 run_audit: true,
-                run_mock_baseline: useSimulated,
+                run_mock_baseline: client.is_demo ? useSimulated : false,
               });
               setReceipt(buildAutoCalibrateReceipt(client.name, res));
               await load();

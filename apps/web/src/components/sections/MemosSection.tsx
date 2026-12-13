@@ -497,19 +497,19 @@ export default function MemosPage() {
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                       <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Won Gaps</div>
                       <div className="text-lg font-bold text-emerald-600 mt-0.5">
-                        {metrics.won_gaps ?? 0}
+                        {Number(metrics.won_gaps ?? 0)}
                       </div>
                     </div>
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                       <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Brand Citations</div>
                       <div className="text-lg font-bold text-indigo-600 mt-0.5">
-                        {metrics.brand_citations ?? 0}
+                        {Number(metrics.brand_citations ?? 0)}
                       </div>
                     </div>
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                       <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Content Shipped</div>
                       <div className="text-lg font-bold text-blue-600 mt-0.5">
-                        {metrics.content_shipped ?? 0}
+                        {Number(metrics.content_shipped ?? 0)}
                       </div>
                     </div>
                   </div>
