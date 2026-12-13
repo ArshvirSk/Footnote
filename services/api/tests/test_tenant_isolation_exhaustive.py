@@ -73,6 +73,8 @@ ROUTE_SPECS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", "/api/v1/clients"): {"scope": "clients_create", "category": "ops_write"},
     ("GET", "/api/v1/clients/{client_id}"): _client_spec("ops_read"),
     ("PATCH", "/api/v1/clients/{client_id}"): _client_spec("ops_write", {"country": "CA"}),
+    ("DELETE", "/api/v1/clients/{client_id}"): _client_spec("ops_write", params={"dry_run": "true"}),
+    ("GET", "/api/v1/clients/{client_id}/export"): _client_spec("ops_read"),
     # Activity / Setup / Dashboard / Metrics / Tracking / Citations
     ("GET", "/api/v1/clients/{client_id}/activity"): _client_spec("ops_read"),
     ("GET", "/api/v1/clients/{client_id}/setup"): _client_spec("ops_read"),
@@ -285,6 +287,7 @@ ROUTE_SPECS: dict[tuple[str, str], dict[str, Any]] = {
     ("GET", "/api/v1/admin/audit-logs"): {"scope": "admin_strict", "category": "read"},
     ("GET", "/api/v1/admin/agent-runs"): {"scope": "admin_strict", "category": "read"},
     ("GET", "/api/v1/admin/spend"): {"scope": "admin_strict", "category": "read"},
+    ("GET", "/api/v1/admin/metrics"): {"scope": "admin_strict", "category": "read"},
     ("GET", "/api/v1/admin/billing-limits"): {"scope": "admin_strict", "category": "read"},
     ("GET", "/api/v1/admin/clients/{client_id}/billing-limits"): {"scope": "admin_client_id", "category": "read"},
     ("PATCH", "/api/v1/admin/clients/{client_id}/billing-limits"): {"scope": "admin_client_id", "category": "write"},

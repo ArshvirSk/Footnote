@@ -196,6 +196,8 @@ Two verified Worker artifacts live in the repo:
 | `ALLOW_MOCK_ENGINES` | API, Worker | No | No | `false` | Must remain `false` in production (demo clients only) |
 | `COLLECTION_JITTER_SECONDS` | Worker | No | No | `120` | Nightly fan-out stagger |
 | `DEFAULT_DAILY_CALL_CAP` | API, Worker | No | No | `2000` | Per-website default daily engine call cap |
+| `GLOBAL_MONTHLY_COST_CAP_USD` | API, Worker | No | No | `2500.0` | Global monthly platform cost circuit breaker ceiling |
+| `COST_ALERT_THRESHOLD_PCT` | API | No | No | `0.80` | Ratio (`0..1`) triggering `spend_near_cap` alert |
 | `ENGINE_PRICE_*_USD` / `LLM_AGENT_*_USD` | API | No | No | `0.008` | Per-engine/agent dry-run cost estimator overrides |
 | `JUDGE_MODE` / `JUDGE_MODEL` | Worker | No | No | `rules` / `gpt-5-mini` | `rules` or `llm` |
 | `PAGESPEED_API_KEY` | API | No | Yes | `AIza...` | Optional PageSpeed Insights key for audits |
@@ -208,7 +210,9 @@ Two verified Worker artifacts live in the repo:
 | `GOOGLE_OAUTH_CLIENT_ID` / `SECRET` | API, Worker | Optional | Yes | `...apps.googleusercontent.com` / `GOCSPX-...` | Read-only GSC/GA4 OAuth client |
 | `GOOGLE_OAUTH_REDIRECT_URI` | API | Optional | No | `https://app.example.com/ops/websites` | Must match Google Cloud OAuth authorized redirect URI |
 | `GSC_QUERY_DAILY_ROW_CAP` / `GOOGLE_SYNC_MAX_QPS` | Worker | No | No | `250` / `4.0` | Search Console daily cap and quota throttle |
-| `SENTRY_DSN` | API, Worker | No | Yes | `https://...@sentry.io/...` | Prepared for Milestone 5 observability wiring |
+| `SENTRY_DSN` | API, Worker, Scheduler | No | Yes | `https://...@sentry.io/...` | Enables PII-scrubbed backend Sentry error/trace reporting |
+| `SENTRY_TRACES_SAMPLE_RATE` | API, Worker, Scheduler | No | No | `0.05` | Backend Sentry performance sample rate |
+| `NEXT_PUBLIC_SENTRY_DSN` | Web (build+run) | No | No | `https://...@sentry.io/...` | Public DSN enabling PII-scrubbed browser Sentry reporting |
 | `NEXT_PUBLIC_API_URL` | Web (build+run) | Yes | No | `https://api.example.com` | Public URL of Footnote API reachable by browser |
 | `NEXT_BUILD_STANDALONE` | Web (Docker) | Docker only | No | `1` | Enables `.next/standalone` in `apps/web/Dockerfile` |
 | `BACKEND_ORIGIN` / `CLIENT_ID_BY_HOST` | CF Feeds Proxy | Prod: Yes | No | `https://api.example.com` | Cloudflare Worker `feeds-proxy-worker.ts` vars |
