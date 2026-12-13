@@ -19,14 +19,23 @@ export async function handleFeedsProxyRequest(
     return new Response("ok", { status: 200 });
   }
 
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+
   let upstreamPath = incomingUrl.pathname;
 
   // Subdirectory path: /feeds/<client_id>/<file> -> pass straight through to API origin
   if (!upstreamPath.startsWith("/feeds/")) {
     // DNS/CNAME fallback: rewrite subdomain host (e.g. feeds.client.com/index.html) -> /feeds/<cid>/index.html
-    const hostMap: Record<string, string> = env.CLIENT_ID_BY_HOST
-      ? (JSON.parse(env.CLIENT_ID_BY_HOST) as Record<string, string>)
-      : {};
+    let hostMap: Record<string, string> = {};
+    if (env.CLIENT_ID_BY_HOST) {
+      try {
+        hostMap = JSON.parse(env.CLIENT_ID_BY_HOST) as Record<string, string>;
+      } catch {
+        return new Response("Invalid CLIENT_ID_BY_HOST configuration", { status: 500 });
+      }
+    }
     const mappedCid = hostMap[incomingUrl.hostname];
     if (!mappedCid) {
       return new Response("Not Found: configure /feeds/<client_id>/* route or CLIENT_ID_BY_HOST CNAME map", {
@@ -39,12 +48,13 @@ export async function handleFeedsProxyRequest(
 
   const upstreamUrl = new URL(upstreamPath + incomingUrl.search, env.BACKEND_ORIGIN);
   const headers = new Headers(request.headers);
+  headers.delete("host");
   headers.set("X-Forwarded-Host", incomingUrl.host);
   headers.set("X-Forwarded-Proto", incomingUrl.protocol.replace(":", ""));
   headers.set("X-Footnote-Proxy", "cloudflare-worker");
 
   const upstreamResp = await fetch(upstreamUrl.toString(), {
-    method: request.method === "HEAD" ? "HEAD" : "GET",
+    method: request.method,
     headers,
   });
 

@@ -1,0 +1,17 @@
+# Wrangler configuration for the standalone /feeds reverse-proxy Worker.
+# Deploy staging:    npx wrangler deploy -c infra/cloudflare/wrangler.toml --env staging
+# Deploy production: npx wrangler deploy -c infra/cloudflare/wrangler.toml --env production
+# Add host CNAME mappings via secret or non-secret var if using feeds.clientdomain.com fallback.
+
+name = "footnote-feeds-proxy"
+main = "feeds-proxy-worker.ts"
+compatibility_date = "2024-11-01"
+
+[vars]
+BACKEND_ORIGIN = "https://api.example.com"
+
+[env.staging.vars]
+BACKEND_ORIGIN = "https://api-staging.example.com"
+
+[env.production.vars]
+BACKEND_ORIGIN = "https://api.example.com"
