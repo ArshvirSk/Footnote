@@ -9,8 +9,9 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import jwt
 from fastapi import HTTPException, Request, status
-from jose import JWTError, jwt
+from jwt import PyJWTError
 from services.api.app.config import settings
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -168,7 +169,7 @@ def decode_signed_invite_token(token: str) -> dict[str, str]:
             algorithms=["HS256"],
             options={"verify_aud": False},
         )
-    except JWTError as exc:
+    except PyJWTError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invitation link is invalid or has expired",

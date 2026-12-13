@@ -47,8 +47,15 @@ class Settings(BaseSettings):
     def effective_cookie_secure(self) -> bool:
         return self.cookie_secure or (self.environment or "").strip().lower() == "production"
 
-    # Encryption for CMS creds and OAuth tokens
+    # Encryption for CMS creds and OAuth tokens (supports versioned key rotation)
     encryption_key: str = ""
+    encryption_key_id: str = "v1"
+    encryption_previous_keys: str = ""
+
+    # Request hardening, outbound SSRF controls, and optional DB RLS role enforcement
+    max_request_body_bytes: int = 2_097_152
+    ssrf_allow_loopback_non_prod: bool = True
+    rls_enforce_non_bypass_role: bool = False
 
     # Service-to-service auth for the Feeds edge worker (X-Internal-Service header)
     edge_service_token: str = ""

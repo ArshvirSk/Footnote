@@ -11,9 +11,10 @@ from enum import StrEnum
 from typing import Annotated, Any
 from uuid import UUID
 
+import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+from jwt import PyJWTError
 from pydantic import BaseModel
 from services.api.app.auth_security import (
     ACCESS_COOKIE_NAME,
@@ -77,7 +78,7 @@ async def _decode_jwt(token: str) -> dict[str, str | int | bool]:
             options={"verify_aud": False},
         )
         return payload
-    except JWTError as exc:
+    except PyJWTError as exc:
         logger.warning("jwt_decode_failed", error=str(exc))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -200,6 +201,8 @@ async def get_current_user(
         text("SELECT set_config('request.jwt.claim.sub', :uid, true)"),
         {"uid": str(user_id)},
     )
+    if settings.rls_enforce_non_bypass_role:
+        await db.execute(text("SET LOCAL ROLE footnote_app"))
 
     org_id, role, client_ids = await _get_user_context(user_id, db)
 
