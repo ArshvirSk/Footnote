@@ -100,7 +100,7 @@ async def export_real_cases(client_id: str | None, limit: int) -> list[dict[str,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Export real non-mock answers into packages/evals/real_golden_set.json")
-    parser.add_argument("--client", default=None, help="Filter to a single client UUID (e.g. Pilot Client)")
+    parser.add_argument("--client", default=None, help="Filter to a single client UUID")
     parser.add_argument("--limit", type=int, default=30, help="Number of real answers to export (default 30)")
     args = parser.parse_args()
 

@@ -13,7 +13,7 @@ comment on column clients.is_demo is
 -- Backfill the existing seeded and fixture websites (Sprint A–D testing):
 --   Acme Corp (seed script, fixed UUID), Test Site (browser E2E, example.com),
 --   Client A / Client B (test fixtures, client-a.com / client-b.com).
--- Real websites (e.g. the Pilot Client site) are untouched.
+-- Real websites (i.e. production non-demo sites) are untouched.
 update clients
 set is_demo = true
 where id = '30000000-0000-0000-0000-000000000001'

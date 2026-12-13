@@ -41,7 +41,7 @@ Assumptions:
 | `/ops/prompts` | **partial** | `GET/POST /clients/{id}/prompts` | Real CRUD (create + list), but no edit/retire, no research agent, no sparkline, no per-engine status, cap defaults to 25 via `settings.billing_limits` (PRD allows 125), no history. → **Milestone 2** (list here is reusable). |
 | `/ops/gaps` | **partial** | `GET /clients/{id}/gaps` | Real rollup output with prompt text; action button is dead ("Create Brief →" does nothing), no evidence answers, no status transitions. → **Milestones 2/4**. |
 | `/ops/pipeline` | **mock** | none | Hardcoded kanban ("Best AI CRM", "Sales Funnel 101"). → **Milestone 4**. |
-| `/ops/site-audit` | **real** | `GET /clients`, `GET/POST /clients/{id}/audits`, `GET /clients/{id}/audits/{id}` | Live crawl and persist; verified against Pilot Client (91/100) and MDN. Missing per Milestone 3: PageSpeed, robots rules per AI bot, rule re-run to verify fixes, dev-brief export, findings history/status UI, team vs client_dev surfacing. |
+| `/ops/site-audit` | **real** | `GET /clients`, `GET/POST /clients/{id}/audits`, `GET /clients/{id}/audits/{id}` | Live crawl and persist; verified against the pilot client (91/100) and MDN. Missing per Milestone 3: PageSpeed, robots rules per AI bot, rule re-run to verify fixes, dev-brief export, findings history/status UI, team vs client_dev surfacing. |
 | `/ops/admin` | **mock** | none | Fake masked OpenAI key, "Worker Status: Active" for an undeployed Cloudflare worker. → **Milestone 7** (real users/roles, audit log, spend, caps, re-parse, run logs). |
 | `/login` | **real** | `POST /auth/dev-login` | Dev login only (404 in production); Supabase auth later. |
 | `/` | **partial** | none | Stub redirect `/` → `/portal` claims "Phase 0" — contradicts `login` which sends operators to `/ops`. → fixed in **Milestone 1** (role-aware landing). |
@@ -150,7 +150,7 @@ RLS is enabled on every `client_id` table (37 policies); workers connect as the 
 ## 7. Verification environment as of this check
 
 - Services: API `127.0.0.1:8000`, Next dev `0.0.0.0:3000` (both listening).
-- DB (Neon): 5 clients — Pilot Client (real), Acme Corp, Test Site, Client A, Client B (demo/test artifacts). Migrations applied: `0000_auth.sql`, `0001_init.sql`.
+- DB (Neon): 5 clients — the pilot client (real), Acme Corp, Test Site, Client A, Client B (demo/test artifacts). Migrations applied: `0000_auth.sql`, `0001_init.sql`.
 - Backend battery (last run): `ruff` 0 · `mypy --strict` 0/49 · `pytest` 42 passed · judge eval 100% (8/8).
 - Frontend battery (last run): `tsc` 0 · eslint 0 errors · `next build` ✓.
 
@@ -215,7 +215,7 @@ Implemented in this pass; supersedes the M2 rows above.
 
 **Battery after Milestone 2** (all exit 0): `ruff` 0 · `mypy --strict` 0/62 · `pytest` **109 passed** (16 new M2 API tests, 22 judge/parser tests) · judge eval **100% (40/40)** · `tsc --noEmit` 0 · eslint 0 errors (1 pre-existing warning) · `next build` ✓ (18 routes, incl. `/ops/prompts/[id]`, `/ops/tracking`).
 
-**Browser E2E (2026-10-04, Pilot Client + Acme demo)**: Pilot Client prompts page — health empty state, "Find candidates" → 10 template candidates, accept → prompt with `research` badge, run-now → 12 runs scheduled, all failed with "set PERPLEXITY_API_KEY / XAI_API_KEY …" and per-engine 0/3 shown in health; prompt detail showed all 12→16 runs with errors, judge/mock/geo metadata; Acme gaps — 3 open gaps, evidence drawer (why + 12 raw mock answers + citations), open → in_progress → won → reopen (state restored); Acme tracking — visibility 62.9% (352/560), citation share 14.3% (60/420), SOV 60.7%, domain taxonomy table, competitor matrix; Pilot Client tracking empty states render; switcher persistence verified (fixed a bug where demo selections were reset). Console clean (no React errors/warnings).
+**Browser E2E (2026-10-04, pilot client + Acme demo)**: Pilot client prompts page — health empty state, "Find candidates" → 10 template candidates, accept → prompt with `research` badge, run-now → 12 runs scheduled, all failed with "set PERPLEXITY_API_KEY / XAI_API_KEY …" and per-engine 0/3 shown in health; prompt detail showed all 12→16 runs with errors, judge/mock/geo metadata; Acme gaps — 3 open gaps, evidence drawer (why + 12 raw mock answers + citations), open → in_progress → won → reopen (state restored); Acme tracking — visibility 62.9% (352/560), citation share 14.3% (60/420), SOV 60.7%, domain taxonomy table, competitor matrix; pilot client tracking empty states render; switcher persistence verified (fixed a bug where demo selections were reset). Console clean (no React errors/warnings).
 
 **Manual setup required for live collection**: add to `.env` (write-protected — edit manually): `OPENAI_API_KEY`, `GEMINI_API_KEY`, `PERPLEXITY_API_KEY`, `XAI_API_KEY` (optional `ANTHROPIC_API_KEY`), then restart the API (no `--reload`). Optional: `ALLOW_MOCK_ENGINES=true` for keyless local runs; Redis or a scheduled runner for nightly batches.
 
@@ -246,10 +246,10 @@ Implemented in this pass; supersedes the M3 rows above.
 - JSON-LD validity/entity drift runs on the homepage only; sampled pages feed the site-wide description aggregate.
 - Dev brief is generated on demand (not persisted as a record), and competitor gap prompts are display-only — turning them into content briefs is M4.
 - PageSpeed needs `PAGESPEED_API_KEY`; audit runs are ~15-25s per crawl and PSI adds up to ~45s (bounded per request).
-- Pilot Client's score moved 91 → 88 because the new Organization `sameAs` rule fires on its current JSON-LD — the old score is not comparable across rule versions until re-run.
+- The pilot client's score moved 91 → 88 because the new Organization `sameAs` rule fires on its current JSON-LD — the old score is not comparable across rule versions until re-run.
 
 **Battery after Milestone 3** (all exit 0): `ruff` 0 · `mypy --strict` 0/64 · `pytest` **129 passed** (12 new audit-engine tests + 8 new M3 route tests) · judge eval **100% (40/40)** · `tsc --noEmit` 0 · eslint 0 errors (1 pre-existing warning) · `next build` ✓ (18 routes).
 
-**Live verification (2026-10-05)**: MDN re-audit 78/100 (unchanged by the new rules); Pilot Client 88/100 with real `organization_missing_sameAs`; per-bot parsing matched reality on reddit.com/robots.txt (all 12 tracked bots blocked) and nytimes.com (all blocked except Amazonbot). Browser E2E on Pilot Client: old audit showed "predates … re-run to populate", **Verify fixes (re-run)** produced a real diff (3 still present, 1 new = `organization_missing_sameAs`) with the 12-bot table populated and PageSpeed "Not configured", triage Start → IN PROGRESS → Reopen restored, dev brief downloaded (`dev-brief-pilot-client-20261005.md`, correct sections). Acme Tracking: RivalTech 28 mentions / 60 citations / 5 prompts / SOV 36.8%, most-cited page `rivaltech.io/pricing` (60), gap prompt "How to choose a CRM for small business?" (24 hits) after re-seeding.
+**Live verification (2026-10-05)**: MDN re-audit 78/100 (unchanged by the new rules); pilot client 88/100 with real `organization_missing_sameAs`; per-bot parsing matched reality on reddit.com/robots.txt (all 12 tracked bots blocked) and nytimes.com (all blocked except Amazonbot). Browser E2E on pilot client: old audit showed "predates … re-run to populate", **Verify fixes (re-run)** produced a real diff (3 still present, 1 new = `organization_missing_sameAs`) with the 12-bot table populated and PageSpeed "Not configured", triage Start → IN PROGRESS → Reopen restored, dev brief downloaded (`dev-brief-pilot-client-20261005.md`, correct sections). Acme Tracking: RivalTech 28 mentions / 60 citations / 5 prompts / SOV 36.8%, most-cited page `rivaltech.io/pricing` (60), gap prompt "How to choose a CRM for small business?" (24 hits) after re-seeding.
 
 **Manual setup for PageSpeed** (optional): add `PAGESPEED_API_KEY` to `.env` and restart the API; no other M3 feature needs a key.

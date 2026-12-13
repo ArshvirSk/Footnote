@@ -142,13 +142,15 @@ def seed_test_tenants(admin_conn: psycopg2.extensions.connection) -> None:
         (str(ORG_B_ID), str(USER_B_ID)),
     )
 
-    # Clients
+    # Clients (explicitly marked demo so tests work on a freshly migrated unseeded DB)
     cur.execute(
-        "INSERT INTO clients (id, org_id, name, primary_domain) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO clients (id, org_id, name, primary_domain, is_demo) VALUES (%s, %s, %s, %s, TRUE) "
+        "ON CONFLICT (id) DO UPDATE SET is_demo = TRUE",
         (str(CLIENT_A_ID), str(ORG_A_ID), "Client A", "client-a.com"),
     )
     cur.execute(
-        "INSERT INTO clients (id, org_id, name, primary_domain) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO clients (id, org_id, name, primary_domain, is_demo) VALUES (%s, %s, %s, %s, TRUE) "
+        "ON CONFLICT (id) DO UPDATE SET is_demo = TRUE",
         (str(CLIENT_B_ID), str(ORG_B_ID), "Client B", "client-b.com"),
     )
 

@@ -619,7 +619,8 @@ class TestTracking:
         conn = _psycopg()
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO domains (domain, domain_type) VALUES ('reddit.com', 'forum') "
+            "INSERT INTO domains (domain, domain_type) VALUES "
+            "('reddit.com', 'forum'), ('g2.com', 'review_site') "
             "ON CONFLICT (domain) DO NOTHING"
         )
         for domain, url, position in (

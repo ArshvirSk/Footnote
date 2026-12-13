@@ -39,7 +39,7 @@ Create a temporary replacement file outside the tracked repo (do not commit it):
 <redacted-seed-email>==>admin@acmecorp.example
 ```
 
-*(Longest strings must appear first; standalone `Pilot Client` is intentionally left untouched during automated text replacement and audited line-by-line.)*
+*(Longest strings must appear first; standalone initials and hyphenated brand forms are also scrubbed via explicit regex rules after reviewing every historical hit to ensure no unrelated technical terms are altered.)*
 
 ### Step C — Rewrite History on a Fresh Clone
 `git-filter-repo` is installed (`C:\Users\arshv\AppData\Local\hermes\hermes-agent\venv\Scripts\git-filter-repo.exe` — run on a fresh clone to protect your main working copy):

@@ -54,19 +54,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install API dependencies
-        run: pip install -r services/api/requirements.txt
+      - name: Install Python dependencies
+        run: pip install -r services/api/requirements.txt -r services/workers/requirements.txt
 
-      - name: Apply auth schema shim
-        run: psql -f db/migrations/0000_auth.sql
-        env:
-          PGHOST: localhost
-          PGUSER: postgres
-          PGPASSWORD: postgres
-          PGDATABASE: footnote
-
-      - name: Apply migration
-        run: psql -f db/migrations/0001_init.sql
+      - name: Apply all migrations (fresh unseeded database)
+        run: for f in db/migrations/*.sql; do psql -v ON_ERROR_STOP=1 -f "$f"; done
         env:
           PGHOST: localhost
           PGUSER: postgres
@@ -80,13 +72,14 @@ jobs:
         run: mypy services/api/app/ --config-file pyproject.toml
         continue-on-error: true  # Strict mode; fix incrementally
 
-      - name: Run tests
+      - name: Run backend tests (unseeded database)
         run: pytest -v
         env:
           DATABASE_URL_SYNC: postgresql://postgres:postgres@localhost:5432/footnote
           DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/footnote
           REDIS_URL: redis://localhost:6379/0
           SUPABASE_JWT_SECRET: test-secret
+          ENCRYPTION_KEY: test-encryption-key-32bytes-padded!
           PYTHONPATH: .
 
   frontend:
