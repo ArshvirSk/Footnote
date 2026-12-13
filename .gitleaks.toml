@@ -1,0 +1,20 @@
+title = "Footnote Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow explicit test fixtures, schema examples, and CHANGE_ME templates"
+paths = [
+  '''^\.env\.example$''',
+  '''^packages/evals/.*golden_set\.json$''',
+  '''^services/.*/tests/.*$''',
+  '''^apps/web/e2e/.*$''',
+  '''^apps/web/src/components/__tests__/.*$''',
+  '''^docs/HISTORY_CLEANUP_PLAN\.md$''',
+]
+regexes = [
+  '''CHANGE_ME_[A-Z0-9_]+''',
+  '''USER:PASSWORD@ep-xxxx\.aws\.neon\.tech''',
+  '''example\.com''',
+]

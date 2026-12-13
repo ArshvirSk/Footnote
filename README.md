@@ -99,7 +99,11 @@ See [.env.example](.env.example) for all required variables. Key ones:
 
 ### WordPress Publishing Sandbox (Optional Docker Profile)
 
+> [!WARNING]
+> **Local dev passwords only:** `docker-compose.yml` uses `CHANGE_ME_*` defaults if `POSTGRES_PASSWORD`, `MYSQL_PASSWORD`, or `MYSQL_ROOT_PASSWORD` are unset. Override these in `.env` before running locally, and never deploy Compose files with default placeholders.
+
 ```bash
+# Set POSTGRES_PASSWORD / MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD in .env first
 # Boots MySQL 8.0 + WordPress 6.7 Apache at http://localhost:8081
 docker compose --profile wordpress up -d
 ```
@@ -109,6 +113,17 @@ docker compose --profile wordpress up -d
 3. In Footnote (**Website → Settings → Publishing Targets**), add a WordPress target with `endpoint = http://localhost:8081`, your WordPress username, and that Application Password.
 4. For local publishing without Docker, configure a **Static Edge Feeds** target (`custom_domain = http://127.0.0.1:8000`, `mount_path = /feeds`); FastAPI serves rendered HTML/canonical/JSON-LD files directly at `/feeds/{client_id}/{slug}.html`.
 5. For production reverse-proxying of `/feeds/*` (and `feeds.clientdomain.com` DNS/CNAME fallback), see [infra/README.md](infra/README.md), [infra/nginx/feeds-proxy.conf](infra/nginx/feeds-proxy.conf), and [infra/cloudflare/feeds-proxy-worker.ts](infra/cloudflare/feeds-proxy-worker.ts) (optional local Nginx compose profile: `docker compose --profile feeds-proxy up -d` on `http://localhost:8082`).
+
+### Self-Hosting Safely (Production Checklist)
+
+1. **Set `ENVIRONMENT=production`:** FastAPI refuses to boot if `ENCRYPTION_KEY`, `SUPABASE_JWT_SECRET`, or the database password is empty or a development/placeholder value, and `POST /api/v1/auth/dev-login` automatically returns `404`.
+2. **Generate unique random secrets:**
+   - `SUPABASE_JWT_SECRET`: `openssl rand -base64 32`
+   - `ENCRYPTION_KEY`: `python -c "import os,base64; print(base64.b64encode(os.urandom(32)).decode())"`
+   - `EDGE_SERVICE_TOKEN`: `openssl rand -hex 32`
+   - Database & Redis credentials: never reuse local `postgres` / `CHANGE_ME_*` passwords; require TLS (`sslmode=require`).
+3. **Never enable mock engines in production:** Leave `ALLOW_MOCK_ENGINES=false`. Simulated runs are strictly blocked on non-demo websites (`is_demo=false`).
+4. **Secret scanning:** Install the pre-commit hook (`pre-commit install`) with `.pre-commit-config.yaml` and `.gitleaks.toml`. Every push/PR also runs the blocking Gitleaks CI job. See [SECURITY.md](SECURITY.md) to report vulnerabilities.
 
 ### Running Checks
 
