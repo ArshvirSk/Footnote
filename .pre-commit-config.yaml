@@ -3,4 +3,4 @@ repos:
     rev: v8.24.2
     hooks:
       - id: gitleaks
-        args: ["protect", "--staged", "--config=.gitleaks.toml", "--redact"]
+        args: ["--config=.gitleaks.toml"]

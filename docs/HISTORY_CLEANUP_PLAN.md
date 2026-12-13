@@ -12,9 +12,9 @@
 | Category | Finding | Commits / Paths | Action Recommended |
 | --- | --- | --- | --- |
 | Real Secrets | **None found** (`0` API keys, PEM keys, or live Neon URIs) | None | No secret leak found in history; still rotate if you ever pasted live keys elsewhere. |
-| Client Data (`Northwind Advisory` / `sampleclient`) | Brand name, variant `NorthwindAdvisory`, placeholder/reference in docs/tests/evals | `1cc5698075` (`BrandProfileForm.tsx`, `docs/REALITY_CHECK.md`, `packages/evals/golden_set.json`, `services/workers/app/parser.py`, `services/workers/tests/test_judge.py`) | Replace in history with fictional `Northwind Advisory` / `Sample Client Co` using `git filter-repo --replace-text`. |
-| Dev Default Passwords | Hardcoded `CHANGE_ME_WP_DEV_PASSWORD` / `CHANGE_ME_WP_ROOT_PASSWORD` / `postgres` in `docker-compose.yml` & `.env.example` | `375dc047e3`, `eb190e75d7` | Optional rewrite in history; fixed in current `HEAD` with `CHANGE_ME_*` placeholders. |
-| Test/Demo Emails | `admin@acmecorp.example` (`db/seed.sql`), placeholder `USER:PASSWORD@ep-xxxx...` (`.env.example`) | `375dc047e3`, `1cc5698075` | Optional rewrite (`admin@acmecorp.example` → `admin@acmecorp.example`); `HEAD` already fixed. |
+| Client Data (`<redacted-client-brand>` / `<redacted-client-slug>`) | Brand name, variant, and domain placeholder/reference in docs/tests/evals | `1cc5698075` (`BrandProfileForm.tsx`, `docs/REALITY_CHECK.md`, `packages/evals/golden_set.json`, `services/workers/app/parser.py`, `services/workers/tests/test_judge.py`) | Replace in history with fictional `Northwind Advisory` / `sampleclient` using `git filter-repo --replace-text`. |
+| Dev Default Passwords | Hardcoded `<redacted-wp-dev-password>` / `<redacted-wp-root-password>` / `postgres` in `docker-compose.yml` & `.env.example` | `375dc047e3`, `eb190e75d7` | Rewrite in history (`CHANGE_ME_WP_DEV_PASSWORD`, `CHANGE_ME_WP_ROOT_PASSWORD`); fixed in current `HEAD` with `CHANGE_ME_*` placeholders. |
+| Test/Demo Emails | `<redacted-seed-email>` (`db/seed.sql`), placeholder `USER:PASSWORD@ep-xxxx...` (`.env.example`) | `375dc047e3`, `1cc5698075` | Rewrite (`<redacted-seed-email>` → `admin@acmecorp.example`); `HEAD` already fixed. |
 
 ---
 
@@ -30,15 +30,16 @@ git clone --mirror https://github.com/ArshvirSk/Footnote.git ..\Footnote-mirror-
 Create a temporary replacement file outside the tracked repo (do not commit it):
 
 ```text
-Northwind Advisory==>Northwind Advisory
-NorthwindAdvisory==>NorthwindAdvisory
-sampleclient.example==>sampleclient.example
-sampleclient==>sampleclient
-Pilot Client, Northwind Advisory==>Acme, Acme Co, Northwind Advisory
-CHANGE_ME_WP_DEV_PASSWORD==>CHANGE_ME_WP_DEV_PASSWORD
-CHANGE_ME_WP_ROOT_PASSWORD==>CHANGE_ME_WP_ROOT_PASSWORD
-admin@acmecorp.example==>admin@acmecorp.example
+<redacted-client-brand>==>Northwind Advisory
+<redacted-client-pascal>==>NorthwindAdvisory
+<redacted-client-domain>==>sampleclient.example
+<redacted-client-slug>==>sampleclient
+<redacted-wp-root-password>==>CHANGE_ME_WP_ROOT_PASSWORD
+<redacted-wp-dev-password>==>CHANGE_ME_WP_DEV_PASSWORD
+<redacted-seed-email>==>admin@acmecorp.example
 ```
+
+*(Longest strings must appear first; standalone `Pilot Client` is intentionally left untouched during automated text replacement and audited line-by-line.)*
 
 ### Step C — Rewrite History on a Fresh Clone
 `git-filter-repo` is installed (`C:\Users\arshv\AppData\Local\hermes\hermes-agent\venv\Scripts\git-filter-repo.exe` — run on a fresh clone to protect your main working copy):
@@ -51,9 +52,9 @@ git-filter-repo --replace-text ..\Footnote\scratch\filter-replacements.txt
 
 Verify zero occurrences remain in the rewritten history:
 ```bash
-git log --all -S "sampleclient" --oneline
-git log --all -S "Northwind Advisory" --oneline
-git log --all -S "CHANGE_ME_WP_DEV_PASSWORD" --oneline
+git log --all -S "<redacted-client-slug>" --oneline
+git log --all -S "<redacted-client-brand>" --oneline
+git log --all -S "<redacted-wp-dev-password>" --oneline
 ```
 
 ---

@@ -189,3 +189,8 @@ footnote/
 - **Dev brief:** `GET /api/v1/clients/{id}/audits/{audit_id}/brief` renders a PR-ready markdown checklist grouped by fix owner (team vs client dev) with suggested fixes, the AI-crawler access table and the PageSpeed summary.
 - **Competitor intelligence:** Tracking shows, per tracked competitor, mentions, citations with the most-cited URLs, share of voice, and the prompts where they appear while the brand is absent.
 - **Demo data:** `services/api/scripts/seed.py` is authoritative — re-running it rebuilds the demo answer set (brand-absent prompt included, so competitor intelligence and gap evidence are non-empty).
+
+## Contributing & License
+
+- **License:** Footnote is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE).
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md). All contributions submitted to this repository are accepted under the same AGPL-3.0 license.
