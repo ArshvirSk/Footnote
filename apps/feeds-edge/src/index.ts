@@ -73,6 +73,31 @@ export default {
       });
     }
 
+    // Public Hosted Feeds pass-through: /feeds/<client_id>/<file> -> API origin
+    if (url.pathname.startsWith("/feeds/") && (request.method === "GET" || request.method === "HEAD")) {
+      const originUrl = new URL(url.pathname + url.search, env.BACKEND_URL);
+      const proxyHeaders = new Headers(request.headers);
+      proxyHeaders.set("X-Forwarded-Host", url.host);
+      proxyHeaders.set("X-Forwarded-Proto", url.protocol.replace(":", ""));
+      proxyHeaders.set("X-Footnote-Proxy", "cloudflare-worker");
+
+      const originResp = await fetch(originUrl.toString(), {
+        method: request.method,
+        headers: proxyHeaders,
+      });
+      const cidMatch = /^\/feeds\/([0-9a-f-]{36})\//i.exec(url.pathname);
+      if (botName && cidMatch) {
+        emitBotHit(env, ctx, cidMatch[1], botName, url.pathname, userAgent, originResp.status, false);
+      }
+      const outHeaders = new Headers(originResp.headers);
+      outHeaders.set("X-Footnote-Proxy", "cloudflare-worker");
+      return new Response(request.method === "HEAD" ? null : originResp.body, {
+        status: originResp.status,
+        statusText: originResp.statusText,
+        headers: outHeaders,
+      });
+    }
+
     const authHeader = request.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return new Response("Unauthorized", { status: 401 });

@@ -10,6 +10,7 @@ Run:  PYTHONPATH=. python packages/evals/judge_eval.py
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 from dataclasses import dataclass
@@ -32,10 +33,18 @@ class GoldenTestCase:
     expected_recommended: bool
     expected_sentiment: str
     expect_none: bool = False  # brand not mentioned at all
+    source_type: str = "synthetic"
+    needs_human_review: bool = False
 
 
 def load_golden_set(path: Path = GOLDEN_PATH) -> list[GoldenTestCase]:
-    raw: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
+    parsed: Any = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(parsed, dict):
+        dataset_type = str(parsed.get("dataset_type") or "synthetic")
+        raw: list[dict[str, Any]] = list(parsed.get("cases") or [])
+    else:
+        dataset_type = "synthetic"
+        raw = list(parsed)
     return [
         GoldenTestCase(
             id=item["id"],
@@ -45,6 +54,8 @@ def load_golden_set(path: Path = GOLDEN_PATH) -> list[GoldenTestCase]:
             expected_recommended=bool(item.get("expected_recommended", False)),
             expected_sentiment=str(item.get("expected_sentiment", "neutral")),
             expect_none=bool(item.get("expect_none", False)),
+            source_type=str(item.get("source_type") or dataset_type),
+            needs_human_review=bool(item.get("needs_human_review", False)),
         )
         for item in raw
     ]
@@ -156,8 +167,9 @@ async def run_judge_eval(cases: list[GoldenTestCase] | None = None) -> EvalResul
     )
 
 
-def format_report(results: EvalResults) -> str:
+def format_report(results: EvalResults, *, dataset_label: str = "synthetic (golden_set.json)") -> str:
     lines = [
+        f"Dataset: {dataset_label}",
         f"Judge: {results.judge_version}",
         f"Golden set: {results.total} fixtures (min {MIN_GOLDEN_CASES})",
         f"Overall accuracy: {results.accuracy * 100:.1f}% ({results.passed}/{results.total})",
@@ -179,7 +191,16 @@ def format_report(results: EvalResults) -> str:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Run mention judge evaluation against a golden set.")
+    parser.add_argument("--dataset", type=Path, default=GOLDEN_PATH, help="Path to golden set JSON")
+    args = parser.parse_args()
+    loaded = load_golden_set(args.dataset)
+    label = (
+        f"{loaded[0].source_type} ({args.dataset.name})"
+        if loaded
+        else f"empty ({args.dataset.name})"
+    )
     print("Running Judge Evaluation...")
-    res = asyncio.run(run_judge_eval())
-    print(format_report(res))
+    res = asyncio.run(run_judge_eval(loaded))
+    print(format_report(res, dataset_label=label))
     raise SystemExit(0 if res.failed == 0 else 1)
