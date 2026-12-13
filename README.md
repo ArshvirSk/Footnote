@@ -1,8 +1,34 @@
+# Footnote - Multi-Tenant SEO + AEO/GEO Intelligence & Content Ops Platform
+
+<div align="center">
+
 ![Footnote — SEO + AEO Tracking Platform](docs/banner.png)
 
-# Footnote
+[![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
-Managed SEO + AEO/GEO platform: track how brands appear in AI answers and Google, then run the content, technical, and off-site work that improves it.
+</div>
+
+---
+
+## ✨ What is Footnote?
+
+Footnote is a self-hostable, multi-tenant SEO + AEO/GEO operations platform. It connects AI answer engine visibility, technical crawlability, and verified publishing so teams can:
+
+- 🔍 **Track brand visibility** across ChatGPT, Gemini, Perplexity, and Grok with `k`-run repeatability
+- 🧠 **Detect citation gaps & competitor wins** where buyers ask high-intent questions and your brand is absent
+- 🛠️ **Audit technical AI-crawlability** across `robots.txt` rules, `llms.txt`, JSON-LD entities, and canonicals with PR-ready fixes
+- ✍️ **Ship claim-verified content** through 3-pass grounded drafting and strict human approval gates before publishing to WordPress or edge feeds
+- 📊 **Connect real Google Search Console & GA4 data** with AI referral detection and strict org/client isolation across Ops and Client Portal roles
+
+Built for production accountability: **no silent mock fallbacks**, versioned secret encryption, Postgres Row-Level Security, and auditable action receipts at every step.
+
+---
 
 ## Status
 
