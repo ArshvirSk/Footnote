@@ -2,3 +2,7 @@ node_modules
 .next
 .git
 .DS_Store
+.env
+.env.*
+playwright-report
+test-results
