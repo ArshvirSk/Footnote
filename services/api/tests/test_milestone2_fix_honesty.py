@@ -330,3 +330,92 @@ def test_unified_fix_queue_honest_actions_and_gap_proof(
         assert any(i["issue_key"] == f"stale_content:{rp_id}" for i in q_data["issues"])
     finally:
         conn.close()
+
+
+def test_simulated_collection_blocked_on_non_demo_clients(
+    client: TestClient,
+    seed_test_tenants: None,
+) -> None:
+    """Simulated (-mock) runs are strictly blocked on real (is_demo=false) websites across API, worker, and adapter."""
+    from services.api.app.schemas import EngineType
+    from services.workers.app.adapters import EngineNotConfiguredError, get_adapter
+    from services.workers.app.worker import collect_and_parse, schedule_collection
+
+    headers = _auth_headers(client, "user_a@test.com")
+    res = client.post(
+        "/api/v1/clients",
+        json={"name": "Real Guard Site", "primary_domain": "realguard.example"},
+        headers=headers,
+    )
+    assert res.status_code == 201
+    cid = res.json()["id"]
+    assert res.json()["is_demo"] is False
+
+    # 1. API rejects mock=True on non-demo client
+    api_mock = client.post(
+        f"/api/v1/clients/{cid}/collection/run",
+        json={"mock": True},
+        headers=headers,
+    )
+    assert api_mock.status_code == 400
+    assert "demo websites" in api_mock.json()["detail"].lower()
+
+    # 2. Onboarding auto-calibrate rejects run_mock_baseline=True on non-demo client
+    onboard_mock = client.post(
+        f"/api/v1/clients/{cid}/onboarding/auto-calibrate",
+        json={"run_mock_baseline": True, "run_audit": False, "target_prompts": 5},
+        headers=headers,
+    )
+    assert onboard_mock.status_code == 400
+
+    # 3. Adapter factory rejects mock fallback when allow_mock_fallback=False
+    with pytest.raises(EngineNotConfiguredError):
+        get_adapter(EngineType.CHATGPT, force_mock=True, allow_mock_fallback=False)
+
+    # 4. Worker scheduler & collector refuse simulated runs for non-demo client
+    conn = psycopg2.connect(get_admin_dsn())
+    conn.autocommit = True
+    try:
+        cur = conn.cursor()
+        cur.execute("INSERT INTO prompts (client_id, text) VALUES (%s, %s) RETURNING id", (cid, "Guard test prompt"))
+        pid = str(cur.fetchone()[0])
+
+        from datetime import UTC, datetime
+        from functools import partial
+
+        assert client.portal is not None
+        with pytest.raises(ValueError, match="demo clients"):
+            client.portal.call(partial(schedule_collection, {"redis": None}, cid, prompt_id=pid, use_mock=True))
+
+        # Direct queued row + collect_and_parse(use_mock=True) fails closed without creating mock text
+        cur.execute(
+            "INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, geo, status, run_day) "
+            "VALUES (%s, %s, 'chatgpt', 'api', 1, 'IN', 'queued', CURRENT_DATE) RETURNING id",
+            (cid, pid),
+        )
+        aid = str(cur.fetchone()[0])
+        today_iso = datetime.now(UTC).date().isoformat()
+        client.portal.call(
+            partial(
+                collect_and_parse,
+                {"redis": None},
+                str(uuid4()),
+                cid,
+                pid,
+                "chatgpt",
+                1,
+                "Guard test prompt",
+                "IN",
+                today_iso,
+                use_mock=True,
+            )
+        )
+        cur.execute("SELECT status, model_label, error FROM answers WHERE id = %s", (aid,))
+        row = cur.fetchone()
+        assert row[0] == "failed"
+        assert row[1] is None
+        assert "demo websites" in (row[2] or "").lower()
+    finally:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM clients WHERE id = %s", (cid,))
+        conn.close()

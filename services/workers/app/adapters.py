@@ -525,11 +525,13 @@ def get_adapter(
     redis: object | None = None,
     *,
     force_mock: bool = False,
+    allow_mock_fallback: bool = True,
 ) -> EngineAdapter:
     """Factory: real adapter when the provider's API key is configured.
 
     Without a key the behaviour is explicit, never silent:
-    - ``force_mock=True`` or ``ALLOW_MOCK_ENGINES=true`` → :class:`MockEngineAdapter` (marked as mock),
+    - ``force_mock=True`` or ``ALLOW_MOCK_ENGINES=true`` → :class:`MockEngineAdapter`
+      (ONLY allowed when ``allow_mock_fallback=True``, i.e. on ``is_demo=true`` clients),
     - otherwise → :class:`EngineNotConfiguredError` telling the operator which
       key to add.
 
@@ -537,6 +539,11 @@ def get_adapter(
     only a real Redis client is used for the shared token bucket.
     """
     if force_mock:
+        if not allow_mock_fallback:
+            raise EngineNotConfiguredError(
+                engine.value,
+                "simulated (-mock) engines are disabled on non-demo websites",
+            )
         logger.info("engine_adapter_mock", engine=engine.value, reason="operator_simulated", key=None)
         return MockEngineAdapter(engine)
 
@@ -552,7 +559,7 @@ def get_adapter(
             logger.info("engine_adapter_live", engine=engine.value, key=key_name)
             return adapter_cls(api_key, _make_bucket(engine, bucket_redis, capacity, rate))
 
-    if settings.allow_mock_engines:
+    if settings.allow_mock_engines and allow_mock_fallback:
         reason = "no_api" if entry is None else "missing_api_key"
         logger.info("engine_adapter_mock", engine=engine.value, reason=reason, key=key_name)
         return MockEngineAdapter(engine)
@@ -560,6 +567,6 @@ def get_adapter(
     if key_name is None:
         detail = "no public query API yet (UI collection is planned)"
     else:
-        detail = f"set {key_name.upper()} (or ALLOW_MOCK_ENGINES=true for local runs)"
+        detail = f"set {key_name.upper()}" + (" (or use a demo website for simulated runs)" if not allow_mock_fallback else " (or ALLOW_MOCK_ENGINES=true for local runs)")
     logger.warning("engine_adapter_unconfigured", engine=engine.value, detail=detail)
     raise EngineNotConfiguredError(engine.value, detail)

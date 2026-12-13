@@ -499,9 +499,15 @@ async def auto_calibrate_website(
 
     await db.commit()
 
-    # 6. Optional simulated baseline run so operators can immediately explore full dashboards
+    # 6. Optional simulated baseline run ONLY on demo clients (is_demo = true)
     baseline_runs = 0
     if run_mock_baseline:
+        is_demo_val = bool(
+            (await db.execute(text("SELECT is_demo FROM clients WHERE id = :cid"), {"cid": str(client_id)})).scalar()
+            or False
+        )
+        if not is_demo_val:
+            raise ValueError(f"Simulated baseline runs are only allowed on demo websites (is_demo=true): {client_id}")
         from services.workers.app.runner import InProcessQueue
         from services.workers.app.worker import compute_rollup_for_day, schedule_collection
 

@@ -666,6 +666,16 @@ async def auto_calibrate(
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     req = body or AutoCalibrateRequest()
+    if req.run_mock_baseline:
+        is_demo_val = bool(
+            (await db.execute(text("SELECT is_demo FROM clients WHERE id = :cid"), {"cid": str(client_id)})).scalar()
+            or False
+        )
+        if not is_demo_val:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Simulated baseline runs are only allowed on demo websites (is_demo=true).",
+            )
     if dry_run:
         preview = await preview_auto_calibrate(
             db,

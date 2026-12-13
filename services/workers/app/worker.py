@@ -95,7 +95,7 @@ async def schedule_collection(
 
     # 1. Prompts to schedule (active only; optionally one prompt / one client).
     query = (
-        "SELECT p.id, p.client_id, p.text, p.engines, c.settings "
+        "SELECT p.id, p.client_id, p.text, p.engines, c.settings, c.is_demo "
         "FROM prompts p JOIN clients c ON p.client_id = c.id WHERE p.is_active = true"
     )
     params: dict[str, Any] = {}
@@ -125,6 +125,9 @@ async def schedule_collection(
     }
 
     for cid, plist in by_client.items():
+        is_demo = bool(plist[0].is_demo)
+        if use_mock and not is_demo:
+            raise ValueError(f"Simulated (-mock) collection is restricted to demo clients (client {cid} has is_demo=false)")
         client_settings = plist[0].settings or {}
         k_runs = int(client_settings.get("run_count", _DEFAULT_K_RUNS)) or _DEFAULT_K_RUNS
         geo = str(client_settings.get("geo", "IN"))
@@ -311,9 +314,10 @@ async def collect_and_parse(
     async with engine.begin() as conn:
         res = await conn.execute(
             text(
-                "SELECT id, status, parsed_at FROM answers "
-                "WHERE client_id = :cid AND prompt_id = :pid AND engine = :eng "
-                "  AND run_index = :idx AND run_day = :day"
+                "SELECT a.id, a.status, a.parsed_at, c.is_demo FROM answers a "
+                "JOIN clients c ON c.id = a.client_id "
+                "WHERE a.client_id = :cid AND a.prompt_id = :pid AND a.engine = :eng "
+                "  AND a.run_index = :idx AND a.run_day = :day"
             ),
             {"cid": client_id, "pid": prompt_id, "eng": engine_val, "idx": run_index, "day": run_day},
         )
@@ -322,22 +326,31 @@ async def collect_and_parse(
             logger.warning("collect_missing_row", prompt_id=prompt_id, engine=engine_val, run_index=run_index)
             return
         answer_id = str(row.id)
+        is_demo = bool(row.is_demo)
         if row.status == "succeeded" and row.parsed_at is not None:
             logger.info("collect_idempotent_skip", answer_id=answer_id)
             return
         await conn.execute(text("UPDATE answers SET status = 'running' WHERE id = :aid"), {"aid": answer_id})
 
-    # 1. Adapter (explicit: real key, mock opt-in, or a hard, actionable error).
+    # 1. Adapter (explicit: real key, mock opt-in ONLY for demo clients, or hard error).
     adapter = None
     error: str | None = None
     raw_answer = None
     attempts = 0
     mode = "api"
     start_time = time.time()
-    try:
-        adapter = get_adapter(EngineType(engine_val), ctx.get("redis"), force_mock=use_mock)
-    except EngineNotConfiguredError as exc:
-        error = str(exc)
+    if use_mock and not is_demo:
+        error = "Simulated (-mock) collection is restricted to demo websites (is_demo=true)."
+    else:
+        try:
+            adapter = get_adapter(
+                EngineType(engine_val),
+                ctx.get("redis"),
+                force_mock=bool(use_mock and is_demo),
+                allow_mock_fallback=is_demo,
+            )
+        except EngineNotConfiguredError as exc:
+            error = str(exc)
 
     if adapter is not None:
         while attempts < MAX_ATTEMPTS:
@@ -598,11 +611,17 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
     stats: dict[str, int] = {}
     day_date = date.fromisoformat(day)  # asyncpg needs a real date for CAST($1 AS date)
 
+    _real_or_demo = (
+        "(c.is_demo = true OR ("
+        "COALESCE(a.model_label, '') NOT LIKE '%-mock' "
+        "AND COALESCE((a.raw_json->>'mock')::boolean, false) = false "
+        "AND a.mode::text != 'mock'))"
+    )
     async with engine.begin() as conn:
         # 1. daily_metrics
         result = await conn.execute(
             text(
-                """
+                f"""
                 WITH runs AS (
                     SELECT a.client_id, a.prompt_id, a.engine,
                            COUNT(*) AS runs,
@@ -611,9 +630,11 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
                                WHERE bm.answer_id = a.id AND bm.entity_kind = 'brand'
                            )) AS mentioned
                     FROM answers a
+                    JOIN clients c ON c.id = a.client_id
                     WHERE a.status = 'succeeded'
                       AND a.collected_at >= CAST(:day AS date)
                       AND a.collected_at < CAST(:day AS date) + 1
+                      AND {_real_or_demo}
                     GROUP BY 1, 2, 3
                 ),
                 mention_stats AS (
@@ -626,9 +647,11 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
                                    ELSE 0.0 END) AS avg_sentiment
                     FROM brand_mentions bm
                     JOIN answers a ON a.id = bm.answer_id
+                    JOIN clients c ON c.id = a.client_id
                     WHERE bm.entity_kind = 'brand'
                       AND a.collected_at >= CAST(:day AS date)
                       AND a.collected_at < CAST(:day AS date) + 1
+                      AND {_real_or_demo}
                     GROUP BY 1, 2
                 ),
                 voice AS (
@@ -637,8 +660,10 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
                            COUNT(*) FILTER (WHERE bm.entity_kind = 'competitor') AS competitor
                     FROM brand_mentions bm
                     JOIN answers a ON a.id = bm.answer_id
+                    JOIN clients c ON c.id = a.client_id
                     WHERE a.collected_at >= CAST(:day AS date)
                       AND a.collected_at < CAST(:day AS date) + 1
+                      AND {_real_or_demo}
                     GROUP BY 1, 2
                 ),
                 cites AS (
@@ -647,8 +672,10 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
                            COUNT(*) FILTER (WHERE ac.is_brand_owned) AS brand
                     FROM answer_citations ac
                     JOIN answers a ON a.id = ac.answer_id
+                    JOIN clients c ON c.id = a.client_id
                     WHERE a.collected_at >= CAST(:day AS date)
                       AND a.collected_at < CAST(:day AS date) + 1
+                      AND {_real_or_demo}
                     GROUP BY 1, 2
                 )
                 INSERT INTO daily_metrics (
@@ -693,15 +720,17 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
         # 2. domain_citation_daily
         result = await conn.execute(
             text(
-                """
+                f"""
                 INSERT INTO domain_citation_daily (client_id, day, domain_id, citations, is_brand)
                 SELECT a.client_id, CAST(:day AS date), ac.domain_id,
                        COUNT(*)::int, BOOL_OR(ac.is_brand_owned)
                 FROM answer_citations ac
                 JOIN answers a ON a.id = ac.answer_id
+                JOIN clients c ON c.id = a.client_id
                 WHERE ac.domain_id IS NOT NULL
                   AND a.collected_at >= CAST(:day AS date)
                   AND a.collected_at < CAST(:day AS date) + 1
+                  AND {_real_or_demo}
                 GROUP BY 1, 3
                 ON CONFLICT (client_id, day, domain_id) DO UPDATE SET
                     citations = EXCLUDED.citations,
@@ -715,7 +744,7 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
         # 3. slipped gaps
         result = await conn.execute(
             text(
-                """
+                f"""
                 WITH today AS (
                     SELECT a.client_id, a.prompt_id, COUNT(*) AS runs,
                            COUNT(*) FILTER (WHERE EXISTS (
@@ -723,9 +752,11 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
                                WHERE bm.answer_id = a.id AND bm.entity_kind = 'brand'
                            )) AS mentioned
                     FROM answers a
+                    JOIN clients c ON c.id = a.client_id
                     WHERE a.status = 'succeeded'
                       AND a.collected_at >= CAST(:day AS date)
                       AND a.collected_at < CAST(:day AS date) + 1
+                      AND {_real_or_demo}
                     GROUP BY 1, 2
                 ),
                 prior_days AS (
@@ -736,9 +767,11 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
                                WHERE bm.answer_id = a.id AND bm.entity_kind = 'brand'
                            )) AS mentioned
                     FROM answers a
+                    JOIN clients c ON c.id = a.client_id
                     WHERE a.status = 'succeeded'
                       AND a.collected_at >= CAST(:day AS date) - 7
                       AND a.collected_at < CAST(:day AS date)
+                      AND {_real_or_demo}
                     GROUP BY 1, 2, 3
                 ),
                 prior_visible AS (
@@ -768,13 +801,15 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
         # 4. competitor_cited gaps
         result = await conn.execute(
             text(
-                """
+                f"""
                 WITH comp_cited AS (
                     SELECT DISTINCT a.client_id, a.prompt_id
                     FROM answers a
+                    JOIN clients c ON c.id = a.client_id
                     WHERE a.status = 'succeeded'
                       AND a.collected_at >= CAST(:day AS date)
                       AND a.collected_at < CAST(:day AS date) + 1
+                      AND {_real_or_demo}
                       AND (
                         EXISTS (SELECT 1 FROM brand_mentions bm
                                 WHERE bm.answer_id = a.id AND bm.entity_kind = 'competitor')
@@ -785,9 +820,11 @@ async def compute_rollup_for_day(day: str) -> dict[str, int]:
                 brand_present AS (
                     SELECT DISTINCT a.client_id, a.prompt_id
                     FROM answers a
+                    JOIN clients c ON c.id = a.client_id
                     WHERE a.status = 'succeeded'
                       AND a.collected_at >= CAST(:day AS date)
                       AND a.collected_at < CAST(:day AS date) + 1
+                      AND {_real_or_demo}
                       AND (
                         EXISTS (SELECT 1 FROM brand_mentions bm
                                 WHERE bm.answer_id = a.id AND bm.entity_kind = 'brand')

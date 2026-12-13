@@ -109,6 +109,20 @@ async def run_collection_now(
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
+    client_row = (
+        await db.execute(
+            text("SELECT is_demo FROM clients WHERE id = :cid"),
+            {"cid": str(client_id)},
+        )
+    ).first()
+    if client_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Website not found")
+    if body.mock and not bool(client_row.is_demo):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Simulated (-mock) collection runs are only permitted on demo websites (is_demo=true). Switch to or create a demo website instead.",
+        )
+
     if dry_run:
         try:
             preview = await preview_collection_run(db, client_id, prompt_id=body.prompt_id, mock=body.mock)
@@ -205,6 +219,7 @@ class CollectionHealthResponse(BaseModel):
     last_collection_at: str | None
     # True when runs are being served by the mock adapter (no provider keys).
     mock_mode: bool
+    is_demo: bool = False
     configured_engines: list[str] = []
 
 
@@ -284,6 +299,15 @@ async def collection_health(
 
     from services.api.app.routes.websites import configured_engine_providers
 
+    is_demo_val = bool(
+        (
+            await db.execute(
+                text("SELECT is_demo FROM clients WHERE id = :cid"),
+                {"cid": str(client_id)},
+            )
+        ).scalar()
+        or False
+    )
     configured = configured_engine_providers()
     return CollectionHealthResponse(
         client_id=client_id,
@@ -320,7 +344,8 @@ async def collection_health(
             for r in failure_rows
         ],
         last_collection_at=str(totals.last_at) if totals.last_at else None,
-        mock_mode=bool(not configured),
+        mock_mode=bool(not configured and is_demo_val),
+        is_demo=is_demo_val,
         configured_engines=configured,
     )
 
