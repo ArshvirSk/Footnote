@@ -1,15 +1,23 @@
 """Client management routes — ops only."""
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse
+from services.api.app.audit_trail import record_audit_event
 from services.api.app.auth import (
     AuthUser,
     MemberRole,
     get_current_user,
     has_client_access,
     require_roles,
+)
+from services.api.app.data_privacy import (
+    delete_client_completely,
+    export_client_data,
+    export_client_data_csv,
+    preview_client_deletion,
 )
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
@@ -244,3 +252,73 @@ async def create_client(
         created_at=row.created_at,
         is_demo=False,
     )
+
+
+@router.get("/{client_id}/export")
+async def export_client(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    format: str = Query(default="json", pattern="^(json|csv)$"),
+) -> Response:
+    """Export all non-secret website data (answers, prompts, content, analytics, reports) as JSON or CSV."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    try:
+        payload = await export_client_data(db, client_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    await record_audit_event(
+        db,
+        org_id=user.org_id,
+        actor=user.user_id,
+        action="client.data_exported",
+        entity="client",
+        entity_id=client_id,
+        meta={"client_id": str(client_id), "format": format, "counts": payload["counts"]},
+    )
+    await db.commit()
+
+    if format == "csv":
+        csv_body = export_client_data_csv(payload)
+        return Response(
+            content=csv_body,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="footnote-export-{client_id}.csv"'},
+        )
+
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition": f'attachment; filename="footnote-export-{client_id}.json"'},
+    )
+
+
+@router.delete("/{client_id}")
+async def delete_client(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    dry_run: bool = Query(default=False),
+) -> Any:
+    """Permanently delete a website and all associated DB rows, raw answers, screenshots, reports, and Feeds files."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    if dry_run:
+        try:
+            preview = await preview_client_deletion(db, client_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=preview.model_dump())
+
+    try:
+        return await delete_client_completely(
+            db,
+            client_id,
+            org_id=user.org_id,
+            actor_id=user.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

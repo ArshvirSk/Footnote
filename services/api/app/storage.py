@@ -133,6 +133,13 @@ class StorageService:
             return True
         return False
 
+    def delete_by_prefix(self, prefix: str) -> int:
+        """Delete all cached artifacts matching ``prefix`` and return the count removed."""
+        matching = [k for k in list(_IN_MEMORY_ARTIFACTS.keys()) if k.startswith(prefix)]
+        for k in matching:
+            del _IN_MEMORY_ARTIFACTS[k]
+        return len(matching)
+
 
 # Singleton instance
 storage_service = StorageService()
