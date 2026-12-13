@@ -31,12 +31,16 @@ from services.api.app.google_client import (
     GoogleNotConfiguredError,
     GooglePermissionDeniedError,
     GoogleReconnectRequiredError,
+    classify_ga4_error,
     load_env_service_account,
     parse_service_account_json,
+    validate_ga4_property_id_format,
 )
 from services.api.app.logging import get_logger
+from services.api.app.preview import preview_ga4_test
 from services.api.app.search_analytics import (
     archive_synthetic_search_rows,
+    run_ga4_diagnostics,
     seed_demo_client_search_data,
     sync_client_google_data,
 )
@@ -67,6 +71,10 @@ class SelectPropertyRequest(BaseModel):
     account_label: str | None = None
     run_backfill: bool = True
     backfill_days: int = Field(default=90, ge=1, le=365)
+
+
+class TestGA4Request(BaseModel):
+    property_id: str | None = None
 
 
 def _sign_oauth_state(client_id: UUID, user_id: UUID) -> str:
@@ -119,7 +127,7 @@ async def get_integrations_status(
             text("""
                 SELECT provider, account_ref, account_label, status, auth_mode, auth_status,
                        service_account_email, token_expires_at, last_synced_at, sync_status,
-                       sync_error, is_synthetic
+                       sync_error, is_synthetic, config
                 FROM integrations
                 WHERE client_id = CAST(:cid AS uuid) AND provider IN ('gsc', 'ga4')
                 ORDER BY provider ASC
@@ -148,6 +156,7 @@ async def get_integrations_status(
             out.append(
                 {
                     "provider": prov,
+                    "optional": prov == "ga4",
                     "account_ref": None,
                     "account_label": None,
                     "status": "disconnected",
@@ -160,15 +169,18 @@ async def get_integrations_status(
                     "last_synced_at": None,
                     "sync_status": "idle",
                     "sync_error": None,
+                    "ga4_diagnostic": None,
                     "is_synthetic": False,
                     "testing_mode_note": TESTING_MODE_EXPIRE_NOTE,
                 }
             )
             continue
 
+        cfg = r[12] if isinstance(r[12], dict) else {}
         out.append(
             {
                 "provider": str(r[0]),
+                "optional": str(r[0]) == "ga4",
                 "account_ref": str(r[1]) if r[1] else None,
                 "account_label": str(r[2]) if r[2] else None,
                 "status": str(r[3] or "disconnected"),
@@ -181,6 +193,7 @@ async def get_integrations_status(
                 "last_synced_at": r[8].isoformat() if r[8] else None,
                 "sync_status": str(r[9] or "idle"),
                 "sync_error": str(r[10]) if r[10] else None,
+                "ga4_diagnostic": cfg.get("ga4_diagnostic") if prov == "ga4" else None,
                 "is_synthetic": bool(r[11]),
                 "testing_mode_note": TESTING_MODE_EXPIRE_NOTE,
             }
@@ -382,6 +395,7 @@ async def list_accessible_google_properties(
     ga4_props: list[dict[str, str]] = []
     gsc_error: str | None = None
     ga4_error: str | None = None
+    ga4_diagnostic: dict[str, Any] | None = None
 
     if "gsc" in targets:
         try:
@@ -398,25 +412,80 @@ async def list_accessible_google_properties(
             gsc_error = str(exc)
 
     if "ga4" in targets:
+        creds_ga4 = None
         try:
-            creds = await cred_provider.get_credentials(db, client_id=client_id, provider="ga4")
-            ga4_props = await api_client.list_ga4_properties(creds.access_token)
+            creds_ga4 = await cred_provider.get_credentials(db, client_id=client_id, provider="ga4")
+            ga4_props = await api_client.list_ga4_properties(creds_ga4.access_token)
+            if not ga4_props:
+                sa_email = creds_ga4.service_account_email
+                ga4_diagnostic = {
+                    "code": "no_ga4_property_found",
+                    "title": "No GA4 property found (Universal Analytics sunset)",
+                    "reason": (
+                        "Google Analytics Admin API returned 0 GA4 properties. Legacy Universal Analytics (UA-) "
+                        "properties are sunset and unsupported, or Viewer permission has not propagated yet."
+                    ),
+                    "fix_steps": [
+                        "Confirm a GA4 property exists (numeric ID, not a UA- property).",
+                        f"Grant Viewer access to {sa_email or 'your Google account'} under GA4 Admin -> Property Access Management.",
+                    ],
+                    "action_url": None,
+                    "secondary_url": None,
+                    "service_account_email": sa_email,
+                }
         except GoogleReconnectRequiredError as exc:
             ga4_error = str(exc)
+            ga4_diagnostic = classify_ga4_error(exc)
             await db.commit()
         except GooglePermissionDeniedError as exc:
             ga4_error = str(exc)
             await cred_provider.mark_permission_denied(db, client_id=client_id, provider="ga4", reason=ga4_error)
+            ga4_diagnostic = classify_ga4_error(
+                exc,
+                service_account_email=creds_ga4.service_account_email if creds_ga4 else None,
+                auth_mode=creds_ga4.auth_mode if creds_ga4 else None,
+            )
             await db.commit()
         except GoogleIntegrationError as exc:
             ga4_error = str(exc)
+            ga4_diagnostic = classify_ga4_error(
+                exc,
+                service_account_email=creds_ga4.service_account_email if creds_ga4 else None,
+                auth_mode=creds_ga4.auth_mode if creds_ga4 else None,
+            )
 
     return {
         "gsc_properties": gsc_props,
         "ga4_properties": ga4_props,
         "gsc_error": gsc_error,
         "ga4_error": ga4_error,
+        "ga4_diagnostic": ga4_diagnostic,
     }
+
+
+@router.post("/ga4/test", status_code=status.HTTP_200_OK)
+async def test_ga4_access(
+    client_id: UUID,
+    dry_run: bool = Query(False),
+    body: TestGA4Request | None = None,
+    user: AuthUser = Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST)),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """DO action to run read-only GA4 diagnostics with dry_run preview and server receipt."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    prop_id = body.property_id if body else None
+    if dry_run:
+        preview = await preview_ga4_test(db, client_id, property_id=prop_id)
+        return preview.model_dump()
+    result = await run_ga4_diagnostics(
+        db,
+        client_id,
+        property_id=prop_id,
+        actor_user_id=user.id,
+    )
+    await db.commit()
+    return result
 
 
 @router.post("/select-property", status_code=status.HTTP_200_OK)
@@ -436,6 +505,15 @@ async def select_google_property(
     acc_ref = body.account_ref.strip()
     if not acc_ref:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="account_ref is required.")
+
+    if prov == "ga4":
+        valid_fmt, normalized_ga4, fmt_diag = validate_ga4_property_id_format(acc_ref)
+        if not valid_fmt:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=fmt_diag or "Invalid GA4 Property ID format (expected numeric ID, not G- Measurement ID).",
+            )
+        acc_ref = normalized_ga4
 
     # Ensure credential exists before binding property
     cred_provider = GoogleCredentialProvider()

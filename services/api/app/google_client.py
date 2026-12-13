@@ -16,6 +16,7 @@ import asyncio
 import base64
 import json
 import random
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -70,6 +71,233 @@ class GooglePermissionDeniedError(GoogleIntegrationError):
 
 class GoogleQuotaExceededError(GoogleIntegrationError):
     """Google API rate limit / quota persisted after maximum retries."""
+
+
+class GoogleApiNotEnabledError(GoogleIntegrationError):
+    """Google returned SERVICE_DISABLED / API not enabled on the GCP project."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        activation_url: str | None = None,
+        service_name: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.activation_url = activation_url
+        self.service_name = service_name
+
+
+class GooglePropertyNotFoundError(GoogleIntegrationError):
+    """Google returned 404 for the requested property."""
+
+
+class GoogleBadRequestError(GoogleIntegrationError):
+    """Google returned 400 (e.g. invalid property ID format)."""
+
+
+GA4_DATA_ENABLE_URL = "https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com"
+GA4_ADMIN_ENABLE_URL = "https://console.cloud.google.com/apis/library/analyticsadmin.googleapis.com"
+
+
+def validate_ga4_property_id_format(raw_id: str) -> tuple[bool, str, dict[str, Any] | None]:
+    """Validate and normalize a GA4 property ID (`123456789` -> `properties/123456789`).
+
+    Rejects `G-...` Measurement IDs, `UA-...` sunset Universal Analytics IDs, and non-numeric strings.
+    Returns ``(is_valid, normalized_id, diagnostic_dict_or_none)``.
+    """
+    cleaned = raw_id.strip()
+    upper = cleaned.upper()
+    if upper.startswith("G-"):
+        return (
+            False,
+            cleaned,
+            {
+                "code": "wrong_id_format",
+                "title": "Wrong GA4 ID format (Measurement ID given instead of Property ID)",
+                "reason": (
+                    f"'{cleaned}' is a GA4 Measurement ID (G-...), which is only used for website tagging. "
+                    "The GA4 Data API requires the numeric Property ID (for example: properties/123456789 or 123456789)."
+                ),
+                "fix_steps": [
+                    "In Google Analytics 4, open Admin -> Property Settings -> Property Details.",
+                    "Copy the numeric PROPERTY ID from the top-right (digits only, without 'G-').",
+                    "Paste the numeric ID or 'properties/<digits>' in Footnote.",
+                ],
+                "action_url": None,
+                "secondary_url": None,
+                "service_account_email": None,
+            },
+        )
+    if upper.startswith("UA-"):
+        return (
+            False,
+            cleaned,
+            {
+                "code": "no_ga4_property_found",
+                "title": "Legacy Universal Analytics (UA-) ID not supported",
+                "reason": (
+                    f"'{cleaned}' is a legacy Universal Analytics ID. Universal Analytics was sunset and "
+                    "cannot be queried via the GA4 Data API."
+                ),
+                "fix_steps": [
+                    "Create or open a Google Analytics 4 (GA4) property in Google Analytics.",
+                    "Use its numeric GA4 Property ID (e.g. properties/123456789).",
+                ],
+                "action_url": None,
+                "secondary_url": None,
+                "service_account_email": None,
+            },
+        )
+
+    num_part = cleaned.removeprefix("properties/")
+    if not re.fullmatch(r"\d{5,15}", num_part):
+        return (
+            False,
+            cleaned,
+            {
+                "code": "wrong_id_format",
+                "title": "Wrong GA4 property ID format",
+                "reason": (
+                    f"'{cleaned}' is not a valid GA4 Property ID. Expected a numeric Property ID "
+                    "(e.g. 123456789 or properties/123456789), not a G- Measurement ID or domain."
+                ),
+                "fix_steps": [
+                    "Open GA4 Admin -> Property Settings -> Property Details and copy the numeric Property ID.",
+                ],
+                "action_url": None,
+                "secondary_url": None,
+                "service_account_email": None,
+            },
+        )
+    return True, f"properties/{num_part}", None
+
+
+def classify_ga4_error(
+    exc: Exception,
+    *,
+    property_id: str | None = None,
+    service_account_email: str | None = None,
+    auth_mode: str | None = None,
+) -> dict[str, Any]:
+    """Map a GA4 Google API exception into an exact, user-actionable diagnostic payload."""
+    msg = str(exc)
+    lower = msg.lower()
+    sa_note = service_account_email or "your Google Cloud service account email"
+
+    if isinstance(exc, GoogleApiNotEnabledError) or "service_disabled" in lower or "has not been used" in lower:
+        act_url = getattr(exc, "activation_url", None) or GA4_DATA_ENABLE_URL
+        svc_name = getattr(exc, "service_name", None) or "analyticsdata.googleapis.com"
+        return {
+            "code": "api_not_enabled",
+            "title": "Google Analytics API not enabled",
+            "reason": f"Google rejected the call because '{svc_name}' is not enabled on the Google Cloud project.",
+            "fix_steps": [
+                "Open Google Cloud Console and enable both Google Analytics Admin API and Google Analytics Data API.",
+                "Wait 1-2 minutes after enabling, then click 'Test GA4 Access'.",
+            ],
+            "action_url": act_url,
+            "secondary_url": GA4_ADMIN_ENABLE_URL if act_url != GA4_ADMIN_ENABLE_URL else GA4_DATA_ENABLE_URL,
+            "service_account_email": service_account_email,
+        }
+
+    if isinstance(exc, GoogleReconnectRequiredError):
+        return {
+            "code": "reconnect_required",
+            "title": "Google OAuth reconnect required",
+            "reason": msg,
+            "fix_steps": [
+                "Switch to the OAuth 2.0 tab and click 'Reconnect Google OAuth' (or use Service Account mode).",
+            ],
+            "action_url": None,
+            "secondary_url": None,
+            "service_account_email": service_account_email,
+        }
+
+    if isinstance(exc, GoogleNotConfiguredError):
+        return {
+            "code": "not_configured",
+            "title": "Google credentials not configured",
+            "reason": msg,
+            "fix_steps": [
+                "Connect a Service Account JSON or authorize read-only Google OAuth first.",
+            ],
+            "action_url": None,
+            "secondary_url": None,
+            "service_account_email": service_account_email,
+        }
+
+    if isinstance(exc, GooglePermissionDeniedError) or "403" in lower or "permission" in lower:
+        steps = (
+            [
+                "Open Google Analytics 4 -> Admin -> Property Access Management -> '+' -> Add users.",
+                f"Add {sa_note} with the Viewer role (uncheck 'Notify new users by email').",
+                "If this Service Account was created today, allow 1-4 hours for Google's directory to propagate.",
+            ]
+            if auth_mode != "oauth"
+            else [
+                "Verify the authorized Google user has at least the Viewer role under GA4 Admin -> Property Access Management.",
+            ]
+        )
+        return {
+            "code": "permission_denied",
+            "title": "GA4 property permission denied",
+            "reason": (
+                f"Google returned 403 Permission Denied"
+                f"{f' for {property_id}' if property_id else ''}: "
+                f"{msg}"
+            ),
+            "fix_steps": steps,
+            "action_url": None,
+            "secondary_url": None,
+            "service_account_email": service_account_email,
+        }
+
+    if property_id:
+        valid_fmt, _, fmt_diag = validate_ga4_property_id_format(property_id)
+        if not valid_fmt and fmt_diag is not None:
+            return fmt_diag
+
+    if "g-" in lower or "measurement" in lower or "property id" in lower or "invalid argument" in lower or isinstance(exc, GoogleBadRequestError):
+        return {
+            "code": "wrong_id_format",
+            "title": "Wrong GA4 ID format (numeric Property ID required)",
+            "reason": f"Google rejected the GA4 property identifier{f' ({property_id})' if property_id else ''}: {msg}",
+            "fix_steps": [
+                "GA4 Data API requires the numeric Property ID (e.g. properties/123456789), NOT a G-XXXXXXXXXX Measurement ID.",
+                "Find the numeric Property ID under GA4 Admin -> Property Settings -> Property Details.",
+            ],
+            "action_url": None,
+            "secondary_url": None,
+            "service_account_email": service_account_email,
+        }
+
+    if isinstance(exc, GooglePropertyNotFoundError) or "not found" in lower or "404" in lower:
+        return {
+            "code": "no_ga4_property_found",
+            "title": "No GA4 property found (Universal Analytics sunset)",
+            "reason": (
+                f"No GA4 property was found{f' for {property_id}' if property_id else ''}. "
+                "Legacy Universal Analytics (UA-) properties were sunset and do not work with GA4 Data API."
+            ),
+            "fix_steps": [
+                "Confirm the property is a GA4 property (not a sunset Universal Analytics UA- property).",
+                f"Grant Viewer access to {sa_note} under GA4 Admin -> Property Access Management.",
+            ],
+            "action_url": None,
+            "secondary_url": None,
+            "service_account_email": service_account_email,
+        }
+
+    return {
+        "code": "ga4_error",
+        "title": "GA4 connection check failed",
+        "reason": msg,
+        "fix_steps": ["Check the error details above and click 'Test GA4 Access' again."],
+        "action_url": None,
+        "secondary_url": None,
+        "service_account_email": service_account_email,
+    }
 
 
 @dataclass(slots=True)
@@ -528,15 +756,64 @@ class GoogleAPIClient:
             if resp.status_code < 400:
                 return dict(resp.json())
 
-            # Never retry auth / permission failures
+            # Never retry auth / permission / disabled-API / client errors
+            err_body: dict[str, Any] = {}
+            try:
+                raw_json = resp.json()
+                if isinstance(raw_json, dict) and isinstance(raw_json.get("error"), dict):
+                    err_body = raw_json["error"]
+            except Exception:
+                err_body = {}
+            err_msg = str(err_body.get("message") or resp.text or f"HTTP {resp.status_code}")
+
             if resp.status_code == 401:
                 raise GoogleReconnectRequiredError(
                     f"Google access token rejected (401). {TESTING_MODE_EXPIRE_NOTE}"
                 )
             if resp.status_code == 403:
+                raw_details = err_body.get("details")
+                details: list[Any] = raw_details if isinstance(raw_details, list) else []
+                reasons = {
+                    str(d.get("reason") or "").upper()
+                    for d in details
+                    if isinstance(d, dict)
+                }
+                activation_url: str | None = None
+                service_name: str | None = None
+                for d in details:
+                    if not isinstance(d, dict):
+                        continue
+                    raw_meta = d.get("metadata")
+                    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+                    if meta.get("activationUrl"):
+                        activation_url = str(meta["activationUrl"])
+                    if meta.get("service"):
+                        service_name = str(meta["service"])
+                    raw_links = d.get("links")
+                    links: list[Any] = raw_links if isinstance(raw_links, list) else []
+                    for lk in links:
+                        if isinstance(lk, dict) and lk.get("url") and not activation_url:
+                            activation_url = str(lk["url"])
+                lower_msg = err_msg.lower()
+                if (
+                    "SERVICE_DISABLED" in reasons
+                    or "ACCESS_NOT_CONFIGURED" in reasons
+                    or "has not been used" in lower_msg
+                    or "is disabled" in lower_msg
+                    or "not enabled" in lower_msg
+                ):
+                    raise GoogleApiNotEnabledError(
+                        err_msg[:300],
+                        activation_url=activation_url,
+                        service_name=service_name,
+                    )
                 raise GooglePermissionDeniedError(
-                    f"Permission denied (403) accessing {property_label or url}. "
-                    "Ensure the connected Google user or service account email has Viewer/Read access."
+                    f"Permission denied (403) accessing {property_label or url}: {err_msg[:260]}"
+                )
+
+            if resp.status_code == 404:
+                raise GooglePropertyNotFoundError(
+                    f"Property not found (404) for {property_label or url}: {err_msg[:240]}"
                 )
 
             # Retryable quota / transient errors
@@ -554,12 +831,10 @@ class GoogleAPIClient:
                     continue
                 raise last_err
 
-            # Non-retryable 4xx
-            try:
-                msg = str(resp.json().get("error", {}).get("message") or resp.text)
-            except Exception:
-                msg = resp.text
-            raise GoogleIntegrationError(f"Google API error ({resp.status_code}): {msg[:300]}")
+            # Non-retryable 400/other 4xx
+            if resp.status_code == 400:
+                raise GoogleBadRequestError(f"Bad request (400) for {property_label or url}: {err_msg[:300]}")
+            raise GoogleIntegrationError(f"Google API error ({resp.status_code}): {err_msg[:300]}")
 
         raise last_err or GoogleQuotaExceededError("Google API request exhausted retries.")
 

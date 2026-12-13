@@ -30,6 +30,7 @@ from services.api.app.google_client import (
 from services.api.app.main import app
 from services.api.app.search_analytics import (
     classify_ai_referrer,
+    run_ga4_diagnostics,
     seed_demo_client_search_data,
     sync_client_google_data,
 )
@@ -445,3 +446,200 @@ def test_non_demo_blocks_synthetic_and_soft_archives_preexisting_rows(client: Te
     finally:
         _cleanup_client(real_cid)
         _cleanup_client(demo_cid)
+
+
+def test_ga4_optional_degradation_and_all_failure_diagnostics(client: TestClient) -> None:
+    """Milestone 1: GSC-only websites degrade gracefully; Test GA4 Access diagnoses every failure mode."""
+    token = _token(client)
+    cid = _create_website(client, token, is_demo=False)
+    sa_dict = generate_ephemeral_service_account_json()
+    end_day = datetime.now(UTC).date() - timedelta(days=1)
+
+    try:
+        # Connect SA credentials cleanly
+        sa_res = client.post(
+            f"/api/v1/clients/{cid}/integrations/service-account",
+            headers=_auth(token),
+            json={"service_account_json": json.dumps(sa_dict), "providers": ["gsc", "ga4"]},
+        )
+        assert sa_res.status_code == 200, sa_res.text
+
+        # Bind ONLY GSC property (GA4 remains unconfigured / optional)
+        conn = psycopg2.connect(get_admin_dsn())
+        conn.autocommit = True
+        conn.cursor().execute(
+            "UPDATE integrations SET account_ref = %s, account_label = %s WHERE client_id = %s AND provider = 'gsc'",
+            (FICTIONAL_GSC_SITE, FICTIONAL_GSC_SITE, cid),
+        )
+        conn.close()
+
+        # Sync GSC only
+        def gsc_only_transport(req: httpx.Request) -> httpx.Response:
+            u = str(req.url)
+            if "oauth2.googleapis.com/token" in u:
+                return httpx.Response(200, json={"access_token": "sa-tok", "expires_in": 3600})
+            if "searchAnalytics/query" in u:
+                payload = json.loads(req.content.decode("utf-8"))
+                if payload["dimensions"] == ["date"]:
+                    return httpx.Response(200, json=build_gsc_daily_response(end_day, days=2))
+                return httpx.Response(200, json=build_gsc_query_response(end_day))
+            return httpx.Response(404)
+
+        async def _sync_gsc() -> dict[str, Any]:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(gsc_only_transport)) as http:
+                cp = GoogleCredentialProvider(http_client=http, sleeper=_noop_sleep)
+                gapi = GoogleAPIClient(http_client=http, rate_limiter=AsyncRateLimiter(1000.0), sleeper=_noop_sleep)
+                async with async_session_factory() as db:
+                    res = await sync_client_google_data(db, UUID(cid), days=7, providers=("gsc",), cred_provider=cp, api_client=gapi)
+                    await db.commit()
+                    return res
+
+        assert client.portal is not None
+        gsc_sync = client.portal.call(_sync_gsc)
+        assert gsc_sync["gsc_daily_rows"] == 2
+        assert gsc_sync["ga4_rows"] == 0
+
+        # Integration status reflects GSC connected and GA4 optional
+        st_res = client.get(f"/api/v1/clients/{cid}/integrations/status", headers=_auth(token))
+        assert st_res.status_code == 200
+        by_p = {s["provider"]: s for s in st_res.json()}
+        assert by_p["gsc"]["optional"] is False
+        assert by_p["gsc"]["account_ref"] == FICTIONAL_GSC_SITE
+        assert by_p["ga4"]["optional"] is True
+        assert by_p["ga4"]["account_ref"] is None
+
+        # Search summary shows GSC connected, GA4 optional/disconnected, zero synthetic data
+        sum_res = client.get(f"/api/v1/clients/{cid}/analytics/search/summary?days=14", headers=_auth(token))
+        assert sum_res.status_code == 200
+        s = sum_res.json()
+        assert s["connected"] is True
+        assert s["gsc_connected"] is True
+        assert s["ga4_connected"] is False
+        assert s["is_synthetic"] is False
+        assert s["data_source"] == "live_google"
+        assert s["total_clicks"] > 0
+
+        # Dry-run preview for DO action "Test GA4 access"
+        pre = client.post(
+            f"/api/v1/clients/{cid}/integrations/ga4/test?dry_run=true",
+            headers=_auth(token),
+            json={"property_id": FICTIONAL_GA4_PROPERTY},
+        )
+        assert pre.status_code == 200, pre.text
+        assert pre.json()["action_key"] == "integrations.test_ga4"
+        assert pre.json()["kind"] == "DO"
+        assert pre.json()["estimated_api_calls"] == 2
+
+        # Wrong ID format in select-property rejects G- Measurement ID & UA- legacy ID cleanly
+        bad_g = client.post(
+            f"/api/v1/clients/{cid}/integrations/select-property",
+            headers=_auth(token),
+            json={"provider": "ga4", "account_ref": "G-NORTHWIND1"},
+        )
+        assert bad_g.status_code == 400
+        assert bad_g.json()["detail"]["code"] == "wrong_id_format"
+        assert "Measurement ID" in bad_g.json()["detail"]["reason"]
+
+        async def _run_diag(transport_fn: Any, prop: str | None = None) -> dict[str, Any]:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(transport_fn)) as http:
+                cp = GoogleCredentialProvider(http_client=http, sleeper=_noop_sleep)
+                gapi = GoogleAPIClient(http_client=http, rate_limiter=AsyncRateLimiter(1000.0), sleeper=_noop_sleep)
+                async with async_session_factory() as db:
+                    res = await run_ga4_diagnostics(
+                        db, UUID(cid), property_id=prop, cred_provider=cp, api_client=gapi
+                    )
+                    await db.commit()
+                    return res
+
+        # Diagnostic Case 1: wrong_id_format via run_ga4_diagnostics
+        d_wrong = client.portal.call(_run_diag, gsc_only_transport, "G-9999999")
+        assert d_wrong["status"] == "failed"
+        assert d_wrong["diagnosis"]["code"] == "wrong_id_format"
+        assert any(c["key"] == "id_format" and c["status"] == "failed" for c in d_wrong["checks"])
+
+        # Diagnostic Case 2: API not enabled (SERVICE_DISABLED)
+        def api_disabled_transport(req: httpx.Request) -> httpx.Response:
+            u = str(req.url)
+            if "oauth2.googleapis.com/token" in u:
+                return httpx.Response(200, json={"access_token": "sa-tok", "expires_in": 3600})
+            if "accountSummaries" in u:
+                return httpx.Response(
+                    403,
+                    json={
+                        "error": {
+                            "code": 403,
+                            "message": "Google Analytics Admin API has not been used in project northwind-demo before or it is disabled.",
+                            "status": "PERMISSION_DENIED",
+                            "details": [
+                                {
+                                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                    "reason": "SERVICE_DISABLED",
+                                    "metadata": {
+                                        "service": "analyticsadmin.googleapis.com",
+                                        "activationUrl": "https://console.developers.google.com/apis/api/analyticsadmin.googleapis.com/overview?project=northwind-demo",
+                                    },
+                                }
+                            ],
+                        }
+                    },
+                )
+            return httpx.Response(404)
+
+        d_api = client.portal.call(_run_diag, api_disabled_transport, FICTIONAL_GA4_PROPERTY)
+        assert d_api["status"] == "failed"
+        assert d_api["diagnosis"]["code"] == "api_not_enabled"
+        assert "analyticsadmin.googleapis.com" in (d_api["diagnosis"]["action_url"] or "")
+        assert d_api["receipt"]["diagnosis_code"] == "api_not_enabled"
+
+        # Diagnostic Case 3: Permission denied on :runReport -> returns exact SA email for Viewer role
+        def perm_denied_transport(req: httpx.Request) -> httpx.Response:
+            u = str(req.url)
+            if "oauth2.googleapis.com/token" in u:
+                return httpx.Response(200, json={"access_token": "sa-tok", "expires_in": 3600})
+            if "accountSummaries" in u:
+                return httpx.Response(200, json=GA4_ACCOUNT_SUMMARIES_PAGE2)
+            if ":runReport" in u:
+                return httpx.Response(
+                    403,
+                    json={"error": {"code": 403, "message": "User does not have sufficient permissions for this property."}},
+                )
+            return httpx.Response(404)
+
+        d_perm = client.portal.call(_run_diag, perm_denied_transport, FICTIONAL_GA4_PROPERTY)
+        assert d_perm["status"] == "failed"
+        assert d_perm["diagnosis"]["code"] == "permission_denied"
+        assert d_perm["diagnosis"]["service_account_email"] == FICTIONAL_SA_EMAIL
+        assert any("Viewer" in s for s in d_perm["diagnosis"]["fix_steps"])
+
+        # Diagnostic Case 4: No GA4 property found (Universal Analytics sunset)
+        def no_prop_transport(req: httpx.Request) -> httpx.Response:
+            u = str(req.url)
+            if "oauth2.googleapis.com/token" in u:
+                return httpx.Response(200, json={"access_token": "sa-tok", "expires_in": 3600})
+            if "accountSummaries" in u:
+                return httpx.Response(200, json={})
+            return httpx.Response(404)
+
+        d_none = client.portal.call(_run_diag, no_prop_transport, None)
+        assert d_none["status"] == "failed"
+        assert d_none["diagnosis"]["code"] == "no_ga4_property_found"
+        assert "Universal Analytics" in d_none["diagnosis"]["reason"]
+
+        # Diagnostic Case 5: Happy path (all 4 checks pass)
+        def ok_transport(req: httpx.Request) -> httpx.Response:
+            u = str(req.url)
+            if "oauth2.googleapis.com/token" in u:
+                return httpx.Response(200, json={"access_token": "sa-tok", "expires_in": 3600})
+            if "accountSummaries" in u:
+                return httpx.Response(200, json=GA4_ACCOUNT_SUMMARIES_PAGE2)
+            if ":runReport" in u:
+                return httpx.Response(200, json=build_ga4_run_report_response(end_day))
+            return httpx.Response(404)
+
+        d_ok = client.portal.call(_run_diag, ok_transport, FICTIONAL_GA4_PROPERTY)
+        assert d_ok["status"] == "passed"
+        assert d_ok["diagnosis"] is None
+        assert all(c["status"] == "passed" for c in d_ok["checks"])
+        assert set(d_ok["receipt"]["passed_checks"]) == {"credentials", "id_format", "admin_api", "data_api"}
+    finally:
+        _cleanup_client(cid)

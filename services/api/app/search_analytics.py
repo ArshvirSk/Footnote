@@ -22,6 +22,8 @@ from services.api.app.google_client import (
     GoogleIntegrationError,
     GooglePermissionDeniedError,
     GoogleReconnectRequiredError,
+    classify_ga4_error,
+    validate_ga4_property_id_format,
 )
 from services.api.app.logging import get_logger
 from sqlalchemy import text
@@ -1024,7 +1026,8 @@ async def sync_client_google_data(
                         sync_status = 'completed',
                         last_synced_at = :now_ts,
                         sync_error = NULL,
-                        is_synthetic = false
+                        is_synthetic = false,
+                        config = COALESCE(config, '{}'::jsonb) - 'ga4_diagnostic'
                     WHERE client_id = CAST(:cid AS uuid) AND provider = :prov
                 """),
                 {"cid": str(client_id), "prov": prov, "now_ts": now_ts},
@@ -1033,22 +1036,71 @@ async def sync_client_google_data(
             msg = str(exc) or f"OAuth reconnect required for {prov.upper()}. {TESTING_MODE_EXPIRE_NOTE}"
             errors.append(f"{prov.upper()}: {msg}")
             await cp._mark_reconnect_required(db, client_id=client_id, provider=prov, reason=msg)
+            if prov == "ga4":
+                diag = classify_ga4_error(exc, property_id=account_ref)
+                await db.execute(
+                    text(
+                        "UPDATE integrations SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{ga4_diagnostic}', CAST(:diag AS jsonb), true) "
+                        "WHERE client_id = CAST(:cid AS uuid) AND provider = 'ga4'"
+                    ),
+                    {"cid": str(client_id), "diag": json.dumps(diag)},
+                )
         except GooglePermissionDeniedError as exc:
             msg = str(exc)
             errors.append(f"{prov.upper()}: {msg}")
             await cp.mark_permission_denied(db, client_id=client_id, provider=prov, reason=msg)
+            if prov == "ga4":
+                sa_row = (
+                    await db.execute(
+                        text("SELECT service_account_email, auth_mode FROM integrations WHERE client_id = CAST(:cid AS uuid) AND provider = 'ga4'"),
+                        {"cid": str(client_id)},
+                    )
+                ).first()
+                diag = classify_ga4_error(
+                    exc,
+                    property_id=account_ref,
+                    service_account_email=str(sa_row[0]) if sa_row and sa_row[0] else None,
+                    auth_mode=str(sa_row[1]) if sa_row and sa_row[1] else None,
+                )
+                await db.execute(
+                    text(
+                        "UPDATE integrations SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{ga4_diagnostic}', CAST(:diag AS jsonb), true) "
+                        "WHERE client_id = CAST(:cid AS uuid) AND provider = 'ga4'"
+                    ),
+                    {"cid": str(client_id), "diag": json.dumps(diag)},
+                )
         except GoogleIntegrationError as exc:
             msg = str(exc)
             errors.append(f"{prov.upper()}: {msg}")
+            diag_json = None
+            if prov == "ga4":
+                sa_row = (
+                    await db.execute(
+                        text("SELECT service_account_email, auth_mode FROM integrations WHERE client_id = CAST(:cid AS uuid) AND provider = 'ga4'"),
+                        {"cid": str(client_id)},
+                    )
+                ).first()
+                diag = classify_ga4_error(
+                    exc,
+                    property_id=account_ref,
+                    service_account_email=str(sa_row[0]) if sa_row and sa_row[0] else None,
+                    auth_mode=str(sa_row[1]) if sa_row and sa_row[1] else None,
+                )
+                diag_json = json.dumps(diag)
             await db.execute(
                 text("""
                     UPDATE integrations
                     SET status = 'error',
                         sync_status = 'error',
-                        sync_error = :msg
+                        sync_error = :msg,
+                        config = CASE
+                            WHEN CAST(:diag AS jsonb) IS NOT NULL
+                            THEN jsonb_set(COALESCE(config, '{}'::jsonb), '{ga4_diagnostic}', CAST(:diag AS jsonb), true)
+                            ELSE config
+                        END
                     WHERE client_id = CAST(:cid AS uuid) AND provider = :prov
                 """),
-                {"cid": str(client_id), "prov": prov, "msg": msg[:500]},
+                {"cid": str(client_id), "prov": prov, "msg": msg[:500], "diag": diag_json},
             )
 
     api_calls_made = client_api.api_calls_made - calls_before
@@ -1108,4 +1160,246 @@ async def sync_client_google_data(
         "client_id": str(client_id),
         "last_synced_at": now_iso,
         **receipt_details,
+    }
+
+
+async def run_ga4_diagnostics(
+    db: AsyncSession,
+    client_id: UUID,
+    *,
+    property_id: str | None = None,
+    cred_provider: GoogleCredentialProvider | None = None,
+    api_client: GoogleAPIClient | None = None,
+    actor_user_id: UUID | None = None,
+) -> dict[str, Any]:
+    """Run read-only GA4 diagnostic checks and emit an actionable diagnosis & server receipt."""
+    c_row = (
+        await db.execute(
+            text("SELECT org_id FROM clients WHERE id = CAST(:cid AS uuid)"),
+            {"cid": str(client_id)},
+        )
+    ).first()
+    if c_row is None:
+        raise ValueError("Website not found.")
+    org_id = str(c_row[0])
+
+    int_row = (
+        await db.execute(
+            text("""
+                SELECT account_ref, auth_mode, service_account_email, is_synthetic
+                FROM integrations
+                WHERE client_id = CAST(:cid AS uuid) AND provider = 'ga4'
+            """),
+            {"cid": str(client_id)},
+        )
+    ).first()
+
+    raw_prop = (property_id or (str(int_row[0]) if int_row and int_row[0] else "")).strip()
+    if raw_prop.startswith(("demo_", "mock_")) or raw_prop == "demo-seeded" or (int_row and bool(int_row[3])):
+        raw_prop = ""
+    stored_sa_email = str(int_row[2]) if int_row and int_row[2] else None
+    stored_auth_mode = str(int_row[1]) if int_row and int_row[1] else None
+
+    cp = cred_provider or GoogleCredentialProvider()
+    client_api = api_client or GoogleAPIClient()
+    calls_before = client_api.api_calls_made
+
+    checks: list[dict[str, str]] = [
+        {"key": "credentials", "label": "Google credentials & token", "status": "skipped", "detail": "Not run"},
+        {"key": "id_format", "label": "Numeric GA4 Property ID format", "status": "skipped", "detail": "Not run"},
+        {"key": "admin_api", "label": "GA4 Admin API & property discovery", "status": "skipped", "detail": "Not run"},
+        {"key": "data_api", "label": "GA4 Data API (:runReport) & Viewer permission", "status": "skipped", "detail": "Not run"},
+    ]
+    diagnosis: dict[str, Any] | None = None
+    creds = None
+    sa_email: str | None = stored_sa_email
+    auth_mode: str | None = stored_auth_mode
+    normalized_prop = raw_prop
+
+    # 1. Credential check
+    try:
+        creds = await cp.get_credentials(db, client_id=client_id, provider="ga4")
+        sa_email = creds.service_account_email or stored_sa_email
+        auth_mode = creds.auth_mode
+        checks[0] = {
+            "key": "credentials",
+            "label": "Google credentials & token",
+            "status": "passed",
+            "detail": f"Token ready via {auth_mode}" + (f" ({sa_email})" if sa_email else ""),
+        }
+    except Exception as exc:
+        sa_email = stored_sa_email
+        auth_mode = stored_auth_mode
+        diagnosis = classify_ga4_error(exc, property_id=raw_prop or None, service_account_email=sa_email, auth_mode=auth_mode)
+        checks[0] = {"key": "credentials", "label": "Google credentials & token", "status": "failed", "detail": str(exc)}
+
+    # 2. ID format check (when a property_id is provided or stored)
+    if diagnosis is None:
+        if raw_prop:
+            valid_fmt, normalized_prop, fmt_diag = validate_ga4_property_id_format(raw_prop)
+            if not valid_fmt and fmt_diag is not None:
+                fmt_diag["service_account_email"] = sa_email
+                diagnosis = fmt_diag
+                checks[1] = {
+                    "key": "id_format",
+                    "label": "Numeric GA4 Property ID format",
+                    "status": "failed",
+                    "detail": str(fmt_diag["reason"]),
+                }
+            else:
+                checks[1] = {
+                    "key": "id_format",
+                    "label": "Numeric GA4 Property ID format",
+                    "status": "passed",
+                    "detail": f"Valid numeric GA4 Property ID: {normalized_prop}",
+                }
+        else:
+            checks[1] = {
+                "key": "id_format",
+                "label": "Numeric GA4 Property ID format",
+                "status": "passed",
+                "detail": "No property selected yet; checking Admin API discovery.",
+            }
+
+    # 3. GA4 Admin API check
+    accessible_props: list[dict[str, str]] = []
+    if diagnosis is None and creds is not None:
+        try:
+            accessible_props = await client_api.list_ga4_properties(creds.access_token)
+            if not accessible_props and not normalized_prop:
+                diagnosis = {
+                    "code": "no_ga4_property_found",
+                    "title": "No GA4 property found (Universal Analytics sunset)",
+                    "reason": (
+                        "GA4 Admin API succeeded but returned 0 GA4 properties. Legacy Universal Analytics (UA-) "
+                        "properties are sunset, or Viewer access has not been granted/propagated yet."
+                    ),
+                    "fix_steps": [
+                        "Verify you have a GA4 property (numeric ID, not a sunset UA- property).",
+                        f"Grant Viewer access to {sa_email or 'your Google account'} under GA4 Admin -> Property Access Management.",
+                    ],
+                    "action_url": None,
+                    "secondary_url": None,
+                    "service_account_email": sa_email,
+                }
+                checks[2] = {
+                    "key": "admin_api",
+                    "label": "GA4 Admin API & property discovery",
+                    "status": "failed",
+                    "detail": "0 GA4 properties accessible.",
+                }
+            else:
+                checks[2] = {
+                    "key": "admin_api",
+                    "label": "GA4 Admin API & property discovery",
+                    "status": "passed",
+                    "detail": f"Admin API reachable; {len(accessible_props)} GA4 property(ies) visible.",
+                }
+                if not normalized_prop and accessible_props:
+                    normalized_prop = accessible_props[0]["property_id"]
+        except Exception as exc:
+            diagnosis = classify_ga4_error(exc, property_id=normalized_prop or None, service_account_email=sa_email, auth_mode=auth_mode)
+            checks[2] = {"key": "admin_api", "label": "GA4 Admin API & property discovery", "status": "failed", "detail": str(exc)}
+
+    # 4. GA4 Data API (:runReport) check
+    if diagnosis is None and creds is not None and normalized_prop:
+        check_day = datetime.now(UTC).date() - timedelta(days=1)
+        try:
+            rows = await client_api.fetch_ga4_report(
+                creds.access_token,
+                property_id=normalized_prop,
+                start_date=check_day,
+                end_date=check_day,
+            )
+            checks[3] = {
+                "key": "data_api",
+                "label": "GA4 Data API (:runReport) & Viewer permission",
+                "status": "passed",
+                "detail": f":runReport succeeded on {normalized_prop} ({len(rows)} row(s) returned for {check_day.isoformat()}).",
+            }
+        except Exception as exc:
+            diagnosis = classify_ga4_error(exc, property_id=normalized_prop, service_account_email=sa_email, auth_mode=auth_mode)
+            checks[3] = {
+                "key": "data_api",
+                "label": "GA4 Data API (:runReport) & Viewer permission",
+                "status": "failed",
+                "detail": str(exc),
+            }
+
+    overall_passed = diagnosis is None
+    api_calls_made = client_api.api_calls_made - calls_before
+    now_iso = datetime.now(UTC).isoformat()
+
+    # Persist diagnostic status on GA4 integration row if present
+    if int_row is not None:
+        if overall_passed:
+            await db.execute(
+                text("""
+                    UPDATE integrations
+                    SET config = COALESCE(config, '{}'::jsonb) - 'ga4_diagnostic',
+                        sync_error = NULL
+                    WHERE client_id = CAST(:cid AS uuid) AND provider = 'ga4'
+                """),
+                {"cid": str(client_id)},
+            )
+        else:
+            await db.execute(
+                text("""
+                    UPDATE integrations
+                    SET sync_error = :reason,
+                        auth_status = CASE WHEN :code IN ('permission_denied', 'reconnect_required') THEN :code ELSE auth_status END,
+                        config = jsonb_set(COALESCE(config, '{}'::jsonb), '{ga4_diagnostic}', CAST(:diag AS jsonb), true)
+                    WHERE client_id = CAST(:cid AS uuid) AND provider = 'ga4'
+                """),
+                {
+                    "cid": str(client_id),
+                    "reason": str((diagnosis or {}).get("reason") or "")[:500],
+                    "code": str((diagnosis or {}).get("code") or ""),
+                    "diag": json.dumps(diagnosis),
+                },
+            )
+
+    passed_keys = [c["key"] for c in checks if c["status"] == "passed"]
+    failed_keys = [c["key"] for c in checks if c["status"] == "failed"]
+    receipt = {
+        "action": "integrations.test_ga4",
+        "status": "passed" if overall_passed else "failed",
+        "property_id": normalized_prop or None,
+        "passed_checks": passed_keys,
+        "failed_checks": failed_keys,
+        "diagnosis_code": (diagnosis or {}).get("code"),
+        "api_calls_made": api_calls_made,
+        "timestamp": now_iso,
+    }
+    await db.execute(
+        text("""
+            INSERT INTO audit_log (org_id, actor, action, entity, entity_id, meta)
+            VALUES (
+                CAST(:oid AS uuid),
+                CAST(:actor AS uuid),
+                'integrations.test_ga4',
+                'client',
+                CAST(:cid AS uuid),
+                CAST(:meta AS jsonb)
+            )
+        """),
+        {
+            "oid": org_id,
+            "actor": str(actor_user_id) if actor_user_id else None,
+            "cid": str(client_id),
+            "meta": json.dumps(receipt),
+        },
+    )
+
+    return {
+        "status": "passed" if overall_passed else "failed",
+        "client_id": str(client_id),
+        "property_id": normalized_prop or None,
+        "auth_mode": stored_auth_mode or (creds.auth_mode if creds else None),
+        "service_account_email": stored_sa_email or (creds.service_account_email if creds else None),
+        "accessible_properties_count": len(accessible_props),
+        "checks": checks,
+        "diagnosis": diagnosis,
+        "api_calls_made": api_calls_made,
+        "receipt": receipt,
     }

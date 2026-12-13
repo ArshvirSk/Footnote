@@ -1345,3 +1345,46 @@ async def preview_search_sync(db: AsyncSession, client_id: UUID, *, days: int = 
         reversibility_note="Data can be re-synced idempotently at any time without duplicate rows.",
         warnings=warnings,
     )
+
+
+async def preview_ga4_test(
+    db: AsyncSession, client_id: UUID, *, property_id: str | None = None
+) -> ActionPreviewPayload:
+    row = (
+        await db.execute(
+            text("""
+                SELECT account_ref, auth_mode, service_account_email
+                FROM integrations
+                WHERE client_id = CAST(:cid AS uuid) AND provider = 'ga4'
+            """),
+            {"cid": str(client_id)},
+        )
+    ).first()
+    target_prop = (property_id or (str(row[0]) if row and row[0] else "")).strip() or "auto-discover"
+    auth_mode = str(row[1]) if row and row[1] else "service_account / oauth"
+    return ActionPreviewPayload(
+        action_key="integrations.test_ga4",
+        title="Test GA4 Access & Diagnose Property",
+        kind="DO",
+        summary=(
+            f"Runs up to 2 read-only Google Analytics diagnostic calls ({auth_mode}) "
+            f"against '{target_prop}' to check API enablement, property ID format, and Viewer permissions."
+        ),
+        what_will_happen=[
+            "Verify Google credentials / mint read-only access token.",
+            "Validate GA4 Property ID format (numeric Property ID vs G- Measurement ID).",
+            "Call GA4 Admin API accountSummaries (list properties) and Data API :runReport (1-day probe).",
+            "Persist a diagnostic receipt with exact pass/fail checks and remediation links.",
+        ],
+        what_will_not_change=[
+            "Will NOT modify your Google Search Console sync, AI answers, or GA4 property settings.",
+            "Will NOT write synthetic or demo data.",
+        ],
+        counts={"property_id": target_prop, "checks": 4, "auth_mode": auth_mode},
+        estimated_api_calls=2,
+        estimated_cost_usd=0.0,
+        estimated_seconds=2,
+        publishes_externally=False,
+        reversible=True,
+        reversibility_note="Diagnostic probe is strictly read-only and leaves synced telemetry untouched.",
+    )
