@@ -55,7 +55,12 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python dependencies
-        run: pip install -r services/api/requirements.txt -r services/workers/requirements.txt
+        run: |
+          pip install -r services/api/requirements.txt -r services/workers/requirements.txt
+          pip install pip-audit
+
+      - name: Dependency vulnerability scan (pip-audit)
+        run: pip-audit -r services/api/requirements.txt -r services/workers/requirements.txt
 
       - name: Apply all migrations (fresh unseeded database)
         run: for f in db/migrations/*.sql; do psql -v ON_ERROR_STOP=1 -f "$f"; done
@@ -96,6 +101,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: apps/web
         run: npm ci
+
+      - name: Production dependency scan (npm audit)
+        working-directory: apps/web
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Lint
         working-directory: apps/web
@@ -156,7 +165,12 @@ jobs:
           node-version: "20"
 
       - name: Install Python dependencies
-        run: pip install -r services/api/requirements.txt -r services/workers/requirements.txt
+        run: |
+          pip install -r services/api/requirements.txt -r services/workers/requirements.txt
+          pip install pip-audit
+
+      - name: Dependency vulnerability scan (pip-audit)
+        run: pip-audit -r services/api/requirements.txt -r services/workers/requirements.txt
 
       - name: Apply migrations and seed
         run: |

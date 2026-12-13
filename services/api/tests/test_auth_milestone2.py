@@ -7,10 +7,10 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
+import jwt
 import psycopg2
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
 from services.api.app.config import settings
 from services.api.app.db import engine
 from services.api.app.mailer import DEV_MAIL_OUTBOX

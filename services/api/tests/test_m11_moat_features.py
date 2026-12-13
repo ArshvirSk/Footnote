@@ -9,10 +9,10 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+import jwt
 import psycopg2
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
 from services.api.app.config import settings
 from services.api.app.db import async_session_factory, engine
 from services.api.app.main import app
