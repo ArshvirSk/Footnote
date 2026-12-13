@@ -768,38 +768,65 @@ export default function AnalyticsPage() {
 
               <div className="p-4 rounded-xl bg-purple-50/50 border border-purple-200/60">
                 <span className="text-[11px] font-semibold text-purple-700 uppercase tracking-wider">AI Referrals</span>
-                <div className="text-2xl font-black text-purple-900 mt-1">
-                  {searchSummary ? searchSummary.total_ai_sessions.toLocaleString() : "—"}
-                </div>
-                <span className="text-[11px] text-purple-600 font-medium">
-                  GA4 ({searchSummary ? `${searchSummary.ai_session_share_pct}%` : "—"}) · {searchSummary?.days || days}d
-                </span>
+                {searchSummary && !searchSummary.ga4_connected && !searchSummary.is_synthetic ? (
+                  <>
+                    <div className="text-sm font-bold text-slate-600 mt-2">Not connected (optional)</div>
+                    <span className="text-[11px] text-slate-400">Requires GA4 for AI referral sessions</span>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl font-black text-purple-900 mt-1">
+                      {searchSummary ? searchSummary.total_ai_sessions.toLocaleString() : "—"}
+                    </div>
+                    <span className="text-[11px] text-purple-600 font-medium">
+                      GA4 ({searchSummary ? `${searchSummary.ai_session_share_pct}%` : "—"}) · {searchSummary?.days || days}d
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/60">
                 <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Engaged AI Sessions</span>
-                <div className="text-2xl font-black text-slate-900 mt-1">
-                  {searchSummary ? searchSummary.ai_engaged_sessions.toLocaleString() : "—"}
-                </div>
-                <span className="text-[11px] text-slate-400">
-                  GA4 · {searchSummary?.days || days}d window
-                </span>
+                {searchSummary && !searchSummary.ga4_connected && !searchSummary.is_synthetic ? (
+                  <>
+                    <div className="text-sm font-bold text-slate-600 mt-2">Not connected (optional)</div>
+                    <span className="text-[11px] text-slate-400">GA4 unavailable</span>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl font-black text-slate-900 mt-1">
+                      {searchSummary ? searchSummary.ai_engaged_sessions.toLocaleString() : "—"}
+                    </div>
+                    <span className="text-[11px] text-slate-400">
+                      GA4 · {searchSummary?.days || days}d window
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200/60">
                 <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">
                   {searchSummary?.is_synthetic ? "Synthetic / Demo Est." : "Key Events"}
                 </span>
-                <div className="text-2xl font-black text-emerald-900 mt-1">
-                  {searchSummary
-                    ? searchSummary.is_synthetic
-                      ? `$${searchSummary.estimated_referral_value_usd.toLocaleString()}`
-                      : searchSummary.ai_conversions.toLocaleString()
-                    : "0"}
-                </div>
-                <span className="text-[11px] text-emerald-600 font-medium">
-                  {searchSummary?.is_synthetic ? "Synthetic/Demo Only" : `GA4 Key Events · ${searchSummary?.days || days}d`}
-                </span>
+                {searchSummary && !searchSummary.ga4_connected && !searchSummary.is_synthetic ? (
+                  <>
+                    <div className="text-sm font-bold text-slate-600 mt-2">Not connected (optional)</div>
+                    <span className="text-[11px] text-slate-400">Requires GA4 for conversions</span>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl font-black text-emerald-900 mt-1">
+                      {searchSummary
+                        ? searchSummary.is_synthetic
+                          ? `$${searchSummary.estimated_referral_value_usd.toLocaleString()}`
+                          : searchSummary.ai_conversions.toLocaleString()
+                        : "0"}
+                    </div>
+                    <span className="text-[11px] text-emerald-600 font-medium">
+                      {searchSummary?.is_synthetic ? "Synthetic/Demo Only" : `GA4 Key Events · ${searchSummary?.days || days}d`}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -946,7 +973,22 @@ export default function AnalyticsPage() {
                   </div>
                 )}
 
-                {aiReferrals.length === 0 ? (
+                {searchSummary && !searchSummary.ga4_connected && !searchSummary.is_synthetic ? (
+                  <div className="p-6 rounded-lg bg-slate-50 border border-dashed border-slate-200 text-center space-y-2 text-xs">
+                    <div className="font-semibold text-slate-700">GA4 Not connected (optional)</div>
+                    <p className="text-slate-500 max-w-sm mx-auto">
+                      AI referral sessions (ChatGPT, Perplexity, Gemini, Claude) and GA4 key-event conversions are omitted until a GA4 property is connected. Google Search Console metrics remain active.
+                    </p>
+                    {clientId && (
+                      <Link
+                        href={`/ops/websites/${clientId}#step-google`}
+                        className="inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline"
+                      >
+                        <Link2 className="w-3.5 h-3.5" /> Connect or diagnose GA4 →
+                      </Link>
+                    )}
+                  </div>
+                ) : aiReferrals.length === 0 ? (
                   <p className="text-xs text-slate-400 py-6 text-center">No AI referrers logged in this period.</p>
                 ) : (
                   <div className="space-y-3">

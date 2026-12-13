@@ -125,9 +125,15 @@ export default function WebsiteSetupStepperPage() {
   if (!data) return null;
 
   const { client, setup, profile, memory, competitors, personas, googleIntegrations } = data;
-  const googleConnected = googleIntegrations.some(
-    (g) => Boolean(g.account_ref) && !g.is_synthetic && g.auth_status === "connected"
+  const gscIntegration = googleIntegrations.find((g) => g.provider === "gsc");
+  const ga4Integration = googleIntegrations.find((g) => g.provider === "ga4");
+  const gscConnected = Boolean(
+    gscIntegration?.account_ref && !gscIntegration.is_synthetic && gscIntegration.auth_status === "connected"
   );
+  const ga4Connected = Boolean(
+    ga4Integration?.account_ref && !ga4Integration.is_synthetic && ga4Integration.auth_status === "connected"
+  );
+  const googleConnected = gscConnected;
   const isComplete = setup.progress >= setup.total;
 
   const findChecklistDone = (needle: string) =>
@@ -210,13 +216,12 @@ export default function WebsiteSetupStepperPage() {
       id: "step-google",
       num: 8,
       title: "Connect Google (Search Console & GA4)",
-      why: "Measures real organic clicks, impressions, top queries, and AI referral sessions (never synthetic on real websites).",
+      why: "Measures real organic clicks, impressions, top queries, and optional AI referral sessions (never synthetic on real websites).",
       done: googleConnected,
-      summary: googleConnected
-        ? googleIntegrations
-            .filter((g) => g.account_ref && !g.is_synthetic)
-            .map((g) => `${g.provider.toUpperCase()}: ${g.account_label || g.account_ref}`)
-            .join(" · ")
+      summary: gscConnected
+        ? `GSC: ${gscIntegration?.account_label || gscIntegration?.account_ref} · GA4: ${
+            ga4Connected ? ga4Integration?.account_label || ga4Integration?.account_ref : "Not connected (optional)"
+          }`
         : "Not connected (optional telemetry)",
     },
   ];

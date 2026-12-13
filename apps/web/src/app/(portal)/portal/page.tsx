@@ -232,23 +232,41 @@ export default function PortalOverview() {
             </div>
             <div className="p-4 rounded-xl bg-purple-50/60 border border-purple-200/60">
               <span className="text-[11px] font-semibold text-purple-700 uppercase tracking-wider">AI Referrals</span>
-              <div className="text-2xl font-black text-purple-900 mt-1">
-                {searchSummary.total_ai_sessions.toLocaleString()}
-              </div>
-              <span className="text-[11px] text-purple-600 font-medium">{searchSummary.ai_session_share_pct}% of total traffic</span>
+              {!searchSummary.ga4_connected && !searchSummary.is_synthetic ? (
+                <>
+                  <div className="text-sm font-bold text-slate-600 mt-2">Not connected (optional)</div>
+                  <span className="text-[11px] text-slate-400">Requires GA4 for AI referral sessions</span>
+                </>
+              ) : (
+                <>
+                  <div className="text-2xl font-black text-purple-900 mt-1">
+                    {searchSummary.total_ai_sessions.toLocaleString()}
+                  </div>
+                  <span className="text-[11px] text-purple-600 font-medium">{searchSummary.ai_session_share_pct}% of total traffic</span>
+                </>
+              )}
             </div>
             <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/60">
               <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">
                 {searchSummary.is_synthetic ? "Synthetic / Demo Value" : "AI Conversions"}
               </span>
-              <div className="text-2xl font-black text-emerald-900 mt-1">
-                {searchSummary.is_synthetic
-                  ? `$${searchSummary.estimated_referral_value_usd.toLocaleString()}`
-                  : searchSummary.ai_conversions.toLocaleString()}
-              </div>
-              <span className="text-[11px] text-emerald-600 font-medium">
-                {searchSummary.is_synthetic ? "Synthetic/Demo Estimate" : "Measured GA4 Conversions"}
-              </span>
+              {!searchSummary.ga4_connected && !searchSummary.is_synthetic ? (
+                <>
+                  <div className="text-sm font-bold text-slate-600 mt-2">Not connected (optional)</div>
+                  <span className="text-[11px] text-slate-400">Requires GA4 for conversions</span>
+                </>
+              ) : (
+                <>
+                  <div className="text-2xl font-black text-emerald-900 mt-1">
+                    {searchSummary.is_synthetic
+                      ? `$${searchSummary.estimated_referral_value_usd.toLocaleString()}`
+                      : searchSummary.ai_conversions.toLocaleString()}
+                  </div>
+                  <span className="text-[11px] text-emerald-600 font-medium">
+                    {searchSummary.is_synthetic ? "Synthetic/Demo Estimate" : "Measured GA4 Conversions"}
+                  </span>
+                </>
+              )}
             </div>
           </div>
           <p className="text-[11px] text-slate-400 italic mt-3">

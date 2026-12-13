@@ -1940,8 +1940,48 @@ export interface AIReferralRuleItem {
   is_override: boolean;
 }
 
+export interface GA4Diagnostic {
+  code: string;
+  title: string;
+  reason: string;
+  fix_steps: string[];
+  action_url?: string | null;
+  secondary_url?: string | null;
+  service_account_email?: string | null;
+}
+
+export interface GA4CheckItem {
+  key: string;
+  label: string;
+  status: string;
+  detail: string;
+}
+
+export interface GA4TestResult {
+  status: string;
+  client_id: string;
+  property_id?: string | null;
+  auth_mode?: string | null;
+  service_account_email?: string | null;
+  accessible_properties_count: number;
+  checks: GA4CheckItem[];
+  diagnosis?: GA4Diagnostic | null;
+  api_calls_made: number;
+  receipt: {
+    action: string;
+    status: string;
+    property_id?: string | null;
+    passed_checks: string[];
+    failed_checks: string[];
+    diagnosis_code?: string | null;
+    api_calls_made: number;
+    timestamp: string;
+  };
+}
+
 export interface IntegrationStatus {
   provider: string;
+  optional?: boolean;
   account_ref?: string | null;
   account_label?: string | null;
   status: string;
@@ -1954,6 +1994,7 @@ export interface IntegrationStatus {
   last_synced_at?: string | null;
   sync_status: string;
   sync_error?: string | null;
+  ga4_diagnostic?: GA4Diagnostic | null;
   is_synthetic?: boolean;
   testing_mode_note?: string;
 }
@@ -1963,6 +2004,7 @@ export interface GooglePropertiesResponse {
   ga4_properties: { property_id: string; display_name: string; account_name: string }[];
   gsc_error?: string | null;
   ga4_error?: string | null;
+  ga4_diagnostic?: GA4Diagnostic | null;
 }
 
 export interface SearchSyncResponse {
@@ -2041,6 +2083,16 @@ export const integrationsApi = {
     ),
   listProperties: (clientId: string, provider: string = "all") =>
     api.get<GooglePropertiesResponse>(`/clients/${clientId}/integrations/properties?provider=${provider}`),
+  previewTestGa4: (clientId: string, propertyId?: string) =>
+    api.post<ActionPreviewPayload>(
+      `/clients/${clientId}/integrations/ga4/test?dry_run=true`,
+      propertyId ? { property_id: propertyId } : {},
+    ),
+  testGa4: (clientId: string, propertyId?: string) =>
+    api.post<GA4TestResult>(
+      `/clients/${clientId}/integrations/ga4/test`,
+      propertyId ? { property_id: propertyId } : {},
+    ),
   selectProperty: (
     clientId: string,
     body: {
