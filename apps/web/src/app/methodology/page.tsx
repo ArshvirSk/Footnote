@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { BrandEmblem } from "@/components/BrandMark";
 import {
   ArrowLeft,
   ArrowRight,
@@ -50,10 +51,8 @@ export default function MethodologyPage() {
       <header className="border-b border-slate-800/80 bg-slate-950/70 backdrop-blur-md sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2 text-white font-extrabold tracking-tight text-lg">
-              <span className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-500 to-emerald-400 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-indigo-500/20">
-                F
-              </span>
+            <Link href="/" className="flex items-center gap-2.5 text-white font-extrabold tracking-tight text-lg">
+              <BrandEmblem size={32} />
               Footnote
             </Link>
             <span className="text-xs uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-400 font-semibold border border-slate-700/60 ml-2">

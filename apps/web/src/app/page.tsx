@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandEmblem } from "@/components/BrandMark";
 import {
   AlertTriangle,
   ArrowRight,
@@ -84,9 +85,7 @@ export default function LandingPage() {
       <header className="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md sticky top-0 z-40">
         <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
           <Link href="/" className="flex items-center gap-2.5 text-white font-bold tracking-tight text-lg shrink-0">
-            <span className="w-8 h-8 rounded-xl bg-slate-900 border border-sky-500/40 flex items-center justify-center text-sky-400 font-black">
-              F
-            </span>
+            <BrandEmblem size={32} />
             <span>Footnote</span>
           </Link>
 
@@ -280,9 +279,7 @@ export default function LandingPage() {
       <footer className="py-10 mt-auto bg-slate-950">
         <div className="max-w-[1440px] mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-2.5">
-            <span className="w-6 h-6 rounded-lg bg-slate-900 border border-sky-500/40 flex items-center justify-center text-sky-400 font-black text-[11px]">
-              F
-            </span>
+            <BrandEmblem size={24} />
             <span className="font-semibold text-slate-300">Footnote</span>
             <span>· Managed SEO &amp; AEO/GEO Intelligence</span>
           </div>

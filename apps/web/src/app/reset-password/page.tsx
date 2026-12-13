@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CheckCircle2, KeyRound } from "lucide-react";
+import { BrandWordmark } from "@/components/BrandMark";
 import { authApi } from "../../lib/api";
 
 function ResetPasswordInner() {
@@ -40,6 +41,9 @@ function ResetPasswordInner() {
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
       <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 space-y-5 shadow-2xl">
+        <div className="border-b border-slate-100 pb-4">
+          <BrandWordmark className="h-8 w-auto" />
+        </div>
         <div>
           <h1 className="text-xl font-bold text-slate-900">Choose a new password</h1>
           <p className="text-xs text-slate-500 mt-1">

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, Mail } from "lucide-react";
+import { BrandWordmark } from "@/components/BrandMark";
 import { authApi } from "../../lib/api";
 
 export default function ForgotPasswordPage() {
@@ -32,9 +33,12 @@ export default function ForgotPasswordPage() {
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
       <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 space-y-5 shadow-2xl">
-        <Link href="/login" className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900">
-          <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
-        </Link>
+        <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+          <BrandWordmark className="h-8 w-auto" />
+          <Link href="/login" className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900">
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+          </Link>
+        </div>
         <div>
           <h1 className="text-xl font-bold text-slate-900">Reset your password</h1>
           <p className="text-xs text-slate-500 mt-1">

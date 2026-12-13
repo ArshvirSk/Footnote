@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, Building2, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
+import { BrandWordmark } from "@/components/BrandMark";
 import { authApi, type InvitationPreview } from "../../lib/api";
 
 function AcceptInviteInner() {
@@ -51,14 +52,12 @@ function AcceptInviteInner() {
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
       <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 space-y-5 shadow-2xl">
-        <div className="flex items-center gap-2.5">
-          <span className="w-9 h-9 rounded-xl bg-slate-950 flex items-center justify-center text-sky-400 font-black">
-            F
-          </span>
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">Accept Footnote Invitation</h1>
-            <p className="text-xs text-slate-500">Single-use expiring workspace invite</p>
-          </div>
+        <div className="border-b border-slate-100 pb-4">
+          <BrandWordmark className="h-9 w-auto" />
+        </div>
+        <div>
+          <h1 className="text-lg font-bold text-slate-900">Accept Footnote Invitation</h1>
+          <p className="text-xs text-slate-500 mt-0.5">Single-use expiring workspace invite</p>
         </div>
 
         {!preview && !effectiveError && (

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { BrandWordmark } from "@/components/BrandMark";
 import { authApi } from "../../lib/api";
 
 function VerifyEmailInner() {
@@ -32,6 +33,9 @@ function VerifyEmailInner() {
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
       <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 text-center space-y-4 shadow-2xl">
+        <div className="flex justify-center border-b border-slate-100 pb-4">
+          <BrandWordmark className="h-8 w-auto" />
+        </div>
         {effectiveStatus === "loading" && <Loader2 className="w-8 h-8 animate-spin text-sky-600 mx-auto" />}
         {effectiveStatus === "ok" && <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />}
         {effectiveStatus === "error" && <AlertCircle className="w-10 h-10 text-rose-600 mx-auto" />}

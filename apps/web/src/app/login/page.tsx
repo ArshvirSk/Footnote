@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, Lock, LogIn, Mail, ShieldCheck, UserPlus } from "lucide-react";
+import { BrandWordmark } from "@/components/BrandMark";
 import { authApi, devLogin, me } from "../../lib/api";
 
 function safeRedirectTarget(rawNext: string | null, role: string | null): string {
@@ -135,16 +136,14 @@ function LoginForm() {
 
       <div className="w-full max-w-md mx-auto relative z-10 my-8 space-y-4">
         <div className="bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-2xl p-8 space-y-5">
-          <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center text-sky-400 font-black">
-              F
-            </span>
-            <div>
-              <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-                {mode === "signin" ? "Sign in to Footnote" : "Create your Footnote workspace"}
-              </h1>
-              <p className="text-xs text-slate-500">Agency Ops Console &amp; Client Portal</p>
-            </div>
+          <div className="border-b border-slate-100 pb-4">
+            <BrandWordmark className="h-9 w-auto" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+              {mode === "signin" ? "Sign in to Footnote" : "Create your Footnote workspace"}
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">Agency Ops Console &amp; Client Portal</p>
           </div>
 
           <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-xs font-semibold">

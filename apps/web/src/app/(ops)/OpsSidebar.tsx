@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { BrandEmblem } from "@/components/BrandMark";
 import {
   BarChart3,
   BookOpen,
@@ -158,9 +159,7 @@ export default function OpsSidebar() {
         href="/"
         className="h-16 flex items-center gap-2.5 px-5 font-bold text-base border-b border-slate-800 hover:bg-slate-900/50 transition"
       >
-        <span className="w-7 h-7 rounded-lg bg-slate-900 border border-sky-500/40 flex items-center justify-center text-sky-400 font-black text-xs">
-          F
-        </span>
+        <BrandEmblem size={28} />
         <span className="tracking-tight text-white">Footnote</span>
         <span className="ml-auto text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
           Ops

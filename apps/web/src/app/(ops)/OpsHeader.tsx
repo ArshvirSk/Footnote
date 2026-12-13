@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Globe, LogOut, Menu, X } from "lucide-react";
+import { BrandEmblem } from "@/components/BrandMark";
 import {
   CLIENT_CHANGED_EVENT,
   getSelectedClientId,
@@ -145,9 +146,7 @@ export default function OpsHeader() {
                 onClick={() => setMobileOpen(false)}
                 className="flex items-center gap-2.5 font-bold text-base text-white"
               >
-                <span className="w-7 h-7 rounded-lg bg-slate-900 border border-sky-500/40 flex items-center justify-center text-sky-400 font-black text-xs">
-                  F
-                </span>
+                <BrandEmblem size={28} />
                 <span>Footnote Ops</span>
               </Link>
               <button
