@@ -776,9 +776,31 @@ export const promptsApi = {
   },
 };
 
+export interface EngineProbeItem {
+  engine: string;
+  status: string;
+  available: boolean;
+  model_label?: string | null;
+  error?: string | null;
+  latency_ms?: number | null;
+  probed_at: string;
+}
+
+export interface EngineCheckResponse {
+  checked_at: string;
+  results: EngineProbeItem[];
+  available_engines: string[];
+  unavailable_engines: string[];
+  estimated_cost_usd: number;
+}
+
 export const collectionApi = {
   health: (clientId: string, days = 7) =>
     api.get<CollectionHealth>(`/clients/${clientId}/collection/health?days=${days}`),
+  previewEngineCheck: (clientId: string) =>
+    api.post<ActionPreviewPayload>(`/clients/${clientId}/collection/engine-check?dry_run=true`, {}),
+  runEngineCheck: (clientId: string) =>
+    api.post<EngineCheckResponse>(`/clients/${clientId}/collection/engine-check`, {}),
   previewRunNow: (clientId: string, promptId?: string, mock = false) =>
     api.post<ActionPreviewPayload>(
       `/clients/${clientId}/collection/run?dry_run=true`,

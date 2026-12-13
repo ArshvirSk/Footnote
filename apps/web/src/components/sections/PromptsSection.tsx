@@ -61,15 +61,19 @@ function Sparkline({ series }: { series: { day: string; runs: number; mentioned:
 function CollectionHealthPanel({
   clientId,
   health,
+  onEngineCheck,
   onRunAll,
   onSimulate,
   running,
+  checkingEngines,
 }: {
   clientId: string | null;
   health: CollectionHealth | null;
+  onEngineCheck: () => Promise<void> | void;
   onRunAll: () => Promise<void> | void;
   onSimulate: () => Promise<void> | void;
   running: boolean;
+  checkingEngines: boolean;
 }) {
   if (!health) return null;
   return (
@@ -118,6 +122,16 @@ function CollectionHealthPanel({
               Live API only (real website)
             </span>
           )}
+          <ActionButton
+            label={checkingEngines ? "Checking…" : "Engine check"}
+            kind="DO"
+            variant="secondary"
+            size="xs"
+            busy={checkingEngines || running}
+            whatThisDoes="Sends 1 minimal live API call per configured engine to verify keys and credits before running."
+            onPreview={clientId ? () => collectionApi.previewEngineCheck(clientId) : undefined}
+            onRun={onEngineCheck}
+          />
           <ActionButton
             label={running ? "Collecting…" : "Run Live Collection"}
             kind="DO"
@@ -399,6 +413,7 @@ export default function PromptsPage() {
   const [enginesInitialized, setEnginesInitialized] = useState(false);
   const [saving, setSaving] = useState(false);
   const [collecting, setCollecting] = useState(false);
+  const [checkingEngines, setCheckingEngines] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [showImport, setShowImport] = useState(false);
@@ -445,6 +460,36 @@ export default function PromptsPage() {
       setError(err instanceof Error ? err.message : "Failed to create prompt");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function runEngineCheck() {
+    if (!clientId) return;
+    setCheckingEngines(true);
+    setError(null);
+    try {
+      const res = await collectionApi.runEngineCheck(clientId);
+      setReceipt({
+        clientId,
+        kind: "DO",
+        title: "Engine Check Completed",
+        summary: `${res.available_engines.length} engine(s) available (${res.available_engines.join(", ") || "none"}); ${res.unavailable_engines.length} unavailable.`,
+        tone: res.available_engines.length > 0 ? "success" : "partial",
+        metrics: [
+          { label: "Available", value: String(res.available_engines.length) },
+          { label: "Unavailable", value: String(res.unavailable_engines.length) },
+          { label: "Est. Cost", value: `$${res.estimated_cost_usd.toFixed(4)}` },
+        ],
+        itemsTitle: "Probe results",
+        items: res.results.map(
+          (r) => `${r.engine}: ${r.status}${r.latency_ms != null ? ` (${r.latency_ms}ms)` : ""}${r.error ? ` — ${r.error.slice(0, 80)}` : ""}`,
+        ),
+      });
+      await load(clientId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Engine check failed");
+    } finally {
+      setCheckingEngines(false);
     }
   }
 
@@ -643,9 +688,11 @@ export default function PromptsPage() {
         <CollectionHealthPanel
           clientId={clientId}
           health={health}
+          onEngineCheck={() => runEngineCheck()}
           onRunAll={() => runNow(undefined, false)}
           onSimulate={() => runNow(undefined, true)}
           running={collecting}
+          checkingEngines={checkingEngines}
         />
       </div>
       <ActionReceipt receipt={receipt} onClose={() => setReceipt(null)} />
