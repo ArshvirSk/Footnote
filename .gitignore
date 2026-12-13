@@ -43,6 +43,9 @@ scratch/
 # Google service account / OAuth client credentials (never commit)
 *service-account*.json
 *service_account*.json
+*SERVICE-ACCOUNT*.json
+*SERVICE_ACCOUNT*.json
+GOOGLE_SERVICE_ACCOUNT*.json
 *gcp-credentials*.json
 google-credentials*.json
 client_secret*.json
