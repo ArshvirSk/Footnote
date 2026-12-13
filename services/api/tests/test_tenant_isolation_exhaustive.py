@@ -28,6 +28,7 @@ from services.api.tests.conftest import get_admin_dsn
 
 PUBLIC_ALLOWLIST: dict[tuple[str, str], str] = {
     ("GET", "/health"): "Public liveness probe",
+    ("GET", "/ready"): "Public readiness probe (DB + Redis)",
     ("GET", "/api/v1/auth/config"): "Public login UI feature flags",
     ("POST", "/api/v1/auth/signup"): "Public self-registration",
     ("POST", "/api/v1/auth/login"): "Public email/password authentication",

@@ -139,3 +139,11 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     environment: str
     version: str = "0.1.0"
+
+
+class ReadyResponse(BaseModel):
+    status: str = "ready"
+    database: str = "ok"
+    redis: str = "ok"
+    environment: str
+    version: str = "0.1.0"

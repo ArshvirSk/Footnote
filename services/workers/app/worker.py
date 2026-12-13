@@ -984,15 +984,19 @@ async def run_nightly_rollup(ctx: dict[str, Any]) -> dict[str, str]:
 
 
 async def startup(ctx: dict[str, Any]) -> None:
-    setup_logging(settings.log_level)
+    setup_logging(settings.log_level, environment=settings.environment)
+    settings.assert_production_safe()
     logger.info("worker_started", environment=settings.environment)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
     logger.info("worker_shutdown")
+    await engine.dispose()
 
 
 class WorkerSettings:
+    """Combined worker + cron settings for single-process local development."""
+
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     functions: ClassVar[list[Any]] = [
         run_daily_batch, schedule_collection, collect_and_parse, finalize_daily_batches, run_nightly_rollup,
@@ -1011,3 +1015,13 @@ class WorkerSettings:
     allow_abort_jobs = True
     max_jobs = 10
     job_timeout = 3600
+
+
+class WorkerExecutionSettings(WorkerSettings):
+    """Production queue-consumer worker settings (no cron; scaled horizontally).
+
+    Scheduled crons run in the dedicated single-replica ``scheduler`` process
+    (``python -m services.workers.app.scheduler``).
+    """
+
+    cron_jobs: ClassVar[list[Any]] = []

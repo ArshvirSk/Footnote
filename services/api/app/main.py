@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from services.api.app.config import settings
+from services.api.app.db import engine
 from services.api.app.logging import get_logger, setup_logging
 from services.api.app.routes import (
     admin,
@@ -56,8 +57,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings.assert_production_safe()
     setup_observability()
     logger.info("api_starting", environment=settings.environment)
-    yield
-    logger.info("api_shutting_down")
+    try:
+        yield
+    finally:
+        logger.info("api_shutting_down")
+        await engine.dispose()
 
 
 app = FastAPI(
