@@ -16,6 +16,7 @@ from services.api.app.logging import get_logger
 from services.api.app.schemas import (
     ChecklistItemResponse,
     ClientCreateRequest,
+    ClientLocaleUpdateRequest,
     ClientResponse,
     ClientSummaryResponse,
 )
@@ -62,7 +63,10 @@ async def list_clients(
                 name=row.name,
                 primary_domain=row.primary_domain,
                 industry=row.industry,
-                country=row.country,
+                country=row.country or "US",
+                language=getattr(row, "language", None) or "en",
+                city=getattr(row, "city", None),
+                currency=getattr(row, "currency", None) or "USD",
                 status=row.status,
                 settings=row.settings if row.settings else {},
                 onboarded_at=row.onboarded_at,
@@ -97,6 +101,7 @@ async def get_client(
     result = await db.execute(
         text(
             "SELECT id, org_id, name, primary_domain, industry, country, "
+            "COALESCE(language, 'en') AS language, city, COALESCE(currency, 'USD') AS currency, "
             "status, settings, onboarded_at, created_at, is_demo "
             "FROM clients WHERE id = :cid"
         ),
@@ -112,7 +117,68 @@ async def get_client(
         name=row.name,
         primary_domain=row.primary_domain,
         industry=row.industry,
-        country=row.country,
+        country=row.country or "US",
+        language=row.language or "en",
+        city=row.city,
+        currency=row.currency or "USD",
+        status=row.status,
+        settings=row.settings if row.settings else {},
+        onboarded_at=row.onboarded_at,
+        created_at=row.created_at,
+        is_demo=bool(row.is_demo),
+    )
+
+
+@router.patch("/{client_id}", response_model=ClientResponse)
+async def update_client_locale(
+    client_id: UUID,
+    body: ClientLocaleUpdateRequest,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ClientResponse:
+    """Update per-website country, language, city/region, currency, or industry."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    result = await db.execute(
+        text(
+            """
+            UPDATE clients SET
+                country = COALESCE(:country, country),
+                language = COALESCE(:language, language),
+                city = CASE WHEN :city_set THEN :city ELSE city END,
+                currency = COALESCE(:currency, currency),
+                industry = COALESCE(:industry, industry)
+            WHERE id = :cid
+            RETURNING id, org_id, name, primary_domain, industry, country,
+                      COALESCE(language, 'en') AS language, city, COALESCE(currency, 'USD') AS currency,
+                      status, settings, onboarded_at, created_at, is_demo
+            """
+        ),
+        {
+            "cid": str(client_id),
+            "country": body.country.strip().upper() if body.country else None,
+            "language": body.language.strip().lower() if body.language else None,
+            "city_set": body.city is not None,
+            "city": (body.city or "").strip() or None,
+            "currency": body.currency.strip().upper() if body.currency else None,
+            "industry": body.industry.strip() if body.industry else None,
+        },
+    )
+    await db.commit()
+    row = result.first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+    return ClientResponse(
+        id=row.id,
+        org_id=row.org_id,
+        name=row.name,
+        primary_domain=row.primary_domain,
+        industry=row.industry,
+        country=row.country or "US",
+        language=row.language or "en",
+        city=row.city,
+        currency=row.currency or "USD",
         status=row.status,
         settings=row.settings if row.settings else {},
         onboarded_at=row.onboarded_at,
@@ -139,9 +205,9 @@ async def create_client(
 
     result = await db.execute(
         text(
-            "INSERT INTO clients (org_id, name, primary_domain, industry, country) "
-            "VALUES (:oid, :name, :domain, :industry, :country) "
-            "RETURNING id, org_id, name, primary_domain, industry, country, "
+            "INSERT INTO clients (org_id, name, primary_domain, industry, country, language, city, currency) "
+            "VALUES (:oid, :name, :domain, :industry, :country, :language, :city, :currency) "
+            "RETURNING id, org_id, name, primary_domain, industry, country, language, city, currency, "
             "status, settings, onboarded_at, created_at"
         ),
         {
@@ -149,7 +215,10 @@ async def create_client(
             "name": body.name,
             "domain": body.primary_domain,
             "industry": body.industry,
-            "country": body.country,
+            "country": (body.country or "US").strip().upper(),
+            "language": (body.language or "en").strip().lower(),
+            "city": (body.city or "").strip() or None,
+            "currency": (body.currency or "USD").strip().upper(),
         },
     )
     await db.commit()
@@ -165,7 +234,10 @@ async def create_client(
         name=row.name,
         primary_domain=row.primary_domain,
         industry=row.industry,
-        country=row.country,
+        country=row.country or "US",
+        language=row.language or "en",
+        city=row.city,
+        currency=row.currency or "USD",
         status=row.status,
         settings=row.settings if row.settings else {},
         onboarded_at=row.onboarded_at,

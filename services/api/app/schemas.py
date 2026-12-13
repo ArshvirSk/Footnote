@@ -65,7 +65,10 @@ class ClientResponse(BaseModel):
     name: str
     primary_domain: str
     industry: str | None = None
-    country: str = "IN"
+    country: str = "US"
+    language: str = "en"
+    city: str | None = None
+    currency: str = "USD"
     status: str = "onboarding"
     settings: dict[str, object] = Field(default_factory=dict)
     onboarded_at: datetime | None = None
@@ -102,7 +105,18 @@ class ClientCreateRequest(BaseModel):
     name: str
     primary_domain: str
     industry: str | None = None
-    country: str = "IN"
+    country: str = "US"
+    language: str = "en"
+    city: str | None = None
+    currency: str = "USD"
+
+
+class ClientLocaleUpdateRequest(BaseModel):
+    country: str | None = None
+    language: str | None = None
+    city: str | None = None
+    currency: str | None = None
+    industry: str | None = None
 
 
 # ──── Auth ────

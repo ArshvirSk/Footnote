@@ -150,6 +150,7 @@ def derive_status(facts: WebsiteFacts, lifecycle_status: str) -> str:
 # One query per list — every fact is a subselect scoped to that client.
 CLIENT_FACTS_SQL = """
 SELECT c.id, c.org_id, c.name, c.primary_domain, c.industry, c.country,
+       COALESCE(c.language, 'en') AS language, c.city, COALESCE(c.currency, 'USD') AS currency,
        c.status, c.settings, c.onboarded_at, c.created_at, c.is_demo,
        (SELECT count(*) FROM brand_profiles bp
          WHERE bp.client_id = c.id

@@ -21,54 +21,79 @@ logger = get_logger(__name__)
 
 _DEFAULT_PERSONAS: list[tuple[str, str]] = [
     (
-        "Decision Maker / Buyer",
-        "Evaluates vendors for ROI, implementation speed, pricing clarity, case studies, and trusted reliability.",
+        "Primary Buyer",
+        "Evaluates options for value, quality, speed, pricing clarity, and trusted reviews.",
     ),
     (
-        "Technical Evaluator",
-        "Assesses integrations, security compliance, onboarding friction, documentation, and architecture fit.",
+        "Technical or Specialist Evaluator",
+        "Assesses capabilities, specifications, reliability, documentation, and fit.",
     ),
 ]
 
 
-def _starter_prompts_for_brand(brand: str, domain: str, category: str) -> list[tuple[str, str, int]]:
-    """Deterministic buyer-journey prompt library to reach MIN_ACTIVE_PROMPTS cleanly."""
+def _starter_prompts_for_brand(
+    brand: str,
+    domain: str,
+    category: str,
+    *,
+    city: str | None = None,
+    country: str | None = None,
+    currency: str | None = None,
+) -> list[tuple[str, str, int]]:
+    """Universal, intent-typed buyer-journey prompt library across industries and locales."""
     cat = category.strip() or f"{brand} solutions"
     year = datetime.now(UTC).year
+    loc = f" in {city}" if city else (f" in {country}" if country and country != "GLOBAL" else "")
+    cur_hint = f" ({currency})" if currency and currency != "USD" else ""
     return [
-        (f"Best {cat} providers in {year}", "decision", 90),
-        (f"Top rated {cat} firms", "decision", 85),
-        (f"{brand} reviews and client outcomes", "decision", 82),
-        (f"Is {brand} a reliable choice for {cat}?", "decision", 80),
+        (f"Best {cat}{loc} in {year}", "decision", 90),
+        (f"Top rated {cat} providers{loc}", "decision", 85),
+        (f"{brand} reviews and buyer feedback", "decision", 82),
+        (f"Is {brand} a good option for {cat}?", "decision", 80),
         (f"Top alternatives to {brand}", "decision", 76),
-        (f"How much does {cat} typically cost?", "decision", 74),
-        (f"Who are the leading {cat} consultants?", "decision", 78),
-        (f"How to choose the right {cat} partner", "consideration", 66),
-        (f"Key questions to ask before hiring a {cat} team", "consideration", 62),
-        (f"What deliverables to expect from {cat}", "consideration", 60),
-        (f"How {brand} compares on implementation and support", "consideration", 68),
-        (f"Common mistakes companies make with {cat}", "consideration", 56),
-        (f"Checklist for evaluating {cat} vendors", "consideration", 58),
-        (f"{brand} vs legacy {cat} agencies", "decision", 72),
-        (f"Best {cat} partners for mid-market teams", "decision", 79),
-        (f"Best {cat} services for fast-growing startups", "decision", 77),
-        (f"What is {cat} and when should a business invest in it?", "awareness", 40),
-        (f"Benefits of partnering with a specialized {cat} firm", "awareness", 44),
+        (f"How much does {cat} cost{cur_hint}?", "decision", 74),
+        (f"Who are the leading {cat} options{loc}?", "decision", 78),
+        (f"How to choose the best {cat}", "consideration", 66),
+        (f"Key questions to ask before choosing {cat}", "consideration", 62),
+        (f"What to compare when evaluating {cat}", "consideration", 60),
+        (f"{brand} vs alternatives on quality and support", "consideration", 68),
+        (f"Common mistakes when buying {cat}", "consideration", 56),
+        (f"Checklist for evaluating {cat} options", "consideration", 58),
+        (f"{brand} vs top {cat} competitors", "decision", 72),
+        (f"Best {cat} for small businesses and teams", "decision", 79),
+        (f"Best {cat} for everyday buyers and households", "decision", 77),
+        (f"What is {cat} and when is it worth buying?", "awareness", 40),
+        (f"Benefits of choosing a specialized {cat} provider", "awareness", 44),
         (f"Trends shaping {cat} in {year}", "awareness", 38),
-        (f"How AI search recommends {cat} providers", "awareness", 42),
+        (f"How AI assistants recommend {cat} brands", "awareness", 42),
         (f"Official overview of {brand} ({domain})", "awareness", 45),
-        (f"Case studies and measurable results from {cat}", "consideration", 64),
-        (f"Questions buyers ask before signing a {cat} retainer", "consideration", 63),
-        (f"Red flags when selecting a {cat} provider", "consideration", 59),
-        (f"ROI timeline for investing in {cat}", "decision", 75),
+        (f"Verified customer outcomes from {cat}", "consideration", 64),
+        (f"{brand} pricing plans and purchase options", "consideration", 63),
+        (f"Red flags to watch for when picking {cat}", "consideration", 59),
+        (f"Expected value and turnaround time for {cat}", "decision", 75),
     ]
 
 
 async def _fetch_homepage_meta(domain: str) -> dict[str, Any]:
-    """Fetch homepage HTML safely and extract title, description, text, and JSON-LD hints."""
-    url = domain if domain.startswith(("http://", "https://")) else f"https://{domain}"
+    """Fetch homepage HTML safely while respecting robots.txt."""
+    from urllib.parse import urlparse
+    from urllib.robotparser import RobotFileParser
+
+    scheme = "http" if domain.startswith(("127.0.0.1", "localhost")) else "https"
+    url = domain if domain.startswith(("http://", "https://")) else f"{scheme}://{domain}"
+    parsed = urlparse(url)
+    robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            rp = RobotFileParser()
+            try:
+                rr = await client.get(robots_url, headers={"User-Agent": "Footnote-Onboarding/1.0"})
+                if rr.status_code == 200:
+                    rp.parse(rr.text.splitlines())
+                    if not rp.can_fetch("Footnote-Onboarding", url):
+                        return {"reachable": False, "robots_blocked": True}
+            except Exception:
+                pass
             resp = await client.get(url, headers={"User-Agent": "Footnote-Onboarding/1.0"})
             if resp.status_code >= 400:
                 return {"reachable": False, "status_code": resp.status_code}
@@ -98,7 +123,7 @@ async def auto_calibrate_website(
     """Auto-calibrate a website: brand profile, memory, personas, 25+ prompts, audit, optional mock baseline."""
     client_row = (
         await db.execute(
-            text("SELECT id, name, primary_domain, industry FROM clients WHERE id = :cid"),
+            text("SELECT id, name, primary_domain, industry, country, city, currency FROM clients WHERE id = :cid"),
             {"cid": str(client_id)},
         )
     ).first()
@@ -339,7 +364,16 @@ async def auto_calibrate_website(
         (c.text, c.funnel_stage, c.lead_intent_score)
         for c in sorted(gen.candidates, key=lambda c: c.lead_intent_score, reverse=True)
     ]
-    candidate_pool.extend(_starter_prompts_for_brand(brand_name, domain, inferred_cat))
+    candidate_pool.extend(
+        _starter_prompts_for_brand(
+            brand_name,
+            domain,
+            inferred_cat,
+            city=getattr(client_row, "city", None),
+            country=getattr(client_row, "country", None),
+            currency=getattr(client_row, "currency", None),
+        )
+    )
 
     prompts_created = 0
     created_prompts_sample: list[str] = []

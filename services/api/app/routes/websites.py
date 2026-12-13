@@ -21,6 +21,7 @@ from services.api.app.activity import fetch_client_activity
 from services.api.app.auth import AuthUser, MemberRole, get_current_user, has_client_access, require_roles
 from services.api.app.config import settings
 from services.api.app.db import get_db
+from services.api.app.discovery import crawl_site_for_proposals, store_onboarding_proposals
 from services.api.app.logging import get_logger
 from services.api.app.onboarding import auto_calibrate_website
 from services.api.app.preview import preview_auto_calibrate
@@ -693,3 +694,191 @@ async def auto_calibrate(
         run_mock_baseline=req.run_mock_baseline,
     )
     return AutoCalibrateResponse(**res)
+
+
+class ApplyProposalsRequest(BaseModel):
+    brand_profile: dict[str, Any] | None = None
+    approve_proposal_ids: list[UUID] = []
+    reject_proposal_ids: list[UUID] = []
+
+
+@router.post("/onboarding/propose")
+async def propose_website_setup(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    """Crawl the client's URL (respecting robots.txt) and save PROPOSED items without auto-applying."""
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    row = (
+        await db.execute(
+            text("SELECT name, primary_domain, COALESCE(currency, 'USD') AS currency FROM clients WHERE id = :cid"),
+            {"cid": str(client_id)},
+        )
+    ).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+
+    crawl = await crawl_site_for_proposals(str(row.primary_domain), str(row.name), default_currency=str(row.currency))
+    stored = await store_onboarding_proposals(db, client_id, crawl)
+    return {
+        "client_id": str(client_id),
+        "robots_allowed": crawl["robots_allowed"],
+        "robots_url": crawl.get("robots_url"),
+        "pages_crawled": crawl["pages_crawled"],
+        "warnings": crawl["warnings"],
+        "proposals": [
+            {
+                "id": str(p["id"]),
+                "proposal_type": p["proposal_type"],
+                "payload": p["payload"],
+                "source_url": p["source_url"],
+                "confidence": float(p["confidence"]),
+                "status": p["status"],
+            }
+            for p in stored
+        ],
+    }
+
+
+@router.get("/onboarding/proposals")
+async def list_onboarding_proposals(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[dict[str, Any]]:
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    rows = (
+        await db.execute(
+            text(
+                "SELECT id, proposal_type, payload, source_url, confidence, status, created_at "
+                "FROM onboarding_proposals WHERE client_id = :cid ORDER BY created_at DESC"
+            ),
+            {"cid": str(client_id)},
+        )
+    ).mappings().all()
+    return [
+        {
+            "id": str(r["id"]),
+            "proposal_type": r["proposal_type"],
+            "payload": r["payload"],
+            "source_url": r["source_url"],
+            "confidence": float(r["confidence"]),
+            "status": r["status"],
+        }
+        for r in rows
+    ]
+
+
+@router.post("/onboarding/apply-proposals")
+async def apply_onboarding_proposals(
+    client_id: UUID,
+    body: ApplyProposalsRequest,
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.STRATEGIST))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    """Explicit operator gate: apply only reviewed/approved onboarding proposals."""
+    import json
+
+    if not await has_client_access(user, client_id, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    applied: dict[str, int] = {"brand_profile": 0, "proof_points": 0, "personas": 0, "competitors": 0, "rejected": 0}
+    if body.reject_proposal_ids:
+        await db.execute(
+            text(
+                "UPDATE onboarding_proposals SET status = 'rejected', reviewed_at = now() "
+                "WHERE client_id = :cid AND id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"cid": str(client_id), "ids": [str(x) for x in body.reject_proposal_ids]},
+        )
+        applied["rejected"] = len(body.reject_proposal_ids)
+
+    approved_proofs: list[dict[str, Any]] = []
+    if body.approve_proposal_ids:
+        rows = (
+            await db.execute(
+                text(
+                    "UPDATE onboarding_proposals SET status = 'approved', reviewed_at = now() "
+                    "WHERE client_id = :cid AND id = ANY(CAST(:ids AS uuid[])) "
+                    "RETURNING id, proposal_type, payload, source_url"
+                ),
+                {"cid": str(client_id), "ids": [str(x) for x in body.approve_proposal_ids]},
+            )
+        ).mappings().all()
+
+        for r in rows:
+            pt = r["proposal_type"]
+            pl = r["payload"] if isinstance(r["payload"], dict) else {}
+            if pt == "persona":
+                pname = str(pl.get("name") or "").strip()
+                if pname:
+                    await db.execute(
+                        text("INSERT INTO personas (client_id, name, description) VALUES (:cid, :n, :d)"),
+                        {"cid": str(client_id), "n": pname, "d": str(pl.get("description") or "")},
+                    )
+                    applied["personas"] += 1
+            elif pt == "proof_point":
+                approved_proofs.append(
+                    {"claim": str(pl.get("claim") or ""), "source": str(pl.get("source_url") or r["source_url"] or "")}
+                )
+                applied["proof_points"] += 1
+            elif pt == "competitor":
+                cname = str(pl.get("name") or "").strip()
+                if cname:
+                    await db.execute(
+                        text(
+                            "INSERT INTO competitors (client_id, name, domain, aliases) "
+                            "VALUES (:cid, :n, :dom, '{}'::text[]) ON CONFLICT DO NOTHING"
+                        ),
+                        {"cid": str(client_id), "n": cname, "dom": pl.get("domain")},
+                    )
+                    applied["competitors"] += 1
+            elif pt == "brand_profile" and body.brand_profile is None:
+                body.brand_profile = pl
+
+    if body.brand_profile or approved_proofs:
+        bp_in = body.brand_profile or {}
+        existing = (
+            await db.execute(
+                text("SELECT voice, positioning, products, icp, proof_points FROM brand_profiles WHERE client_id = :cid"),
+                {"cid": str(client_id)},
+            )
+        ).first()
+        merged_proofs = list(existing.proof_points or []) if existing else []
+        for p_item in approved_proofs:
+            if p_item not in merged_proofs:
+                merged_proofs.append(p_item)
+        voice = str(bp_in.get("voice") or (existing.voice if existing else "Clear, factual, buyer-focused"))
+        positioning = str(bp_in.get("positioning") or (existing.positioning if existing else ""))
+        products = bp_in.get("products") if bp_in.get("products") is not None else (existing.products if existing else [])
+        icp = bp_in.get("icp") if bp_in.get("icp") is not None else (existing.icp if existing else {})
+        await db.execute(
+            text(
+                """
+                INSERT INTO brand_profiles (client_id, voice, positioning, products, icp, proof_points, updated_at)
+                VALUES (:cid, :v, :pos, CAST(:prod AS jsonb), CAST(:icp AS jsonb), CAST(:pp AS jsonb), now())
+                ON CONFLICT (client_id) DO UPDATE SET
+                    voice = EXCLUDED.voice,
+                    positioning = EXCLUDED.positioning,
+                    products = EXCLUDED.products,
+                    icp = EXCLUDED.icp,
+                    proof_points = EXCLUDED.proof_points,
+                    updated_at = now()
+                """
+            ),
+            {
+                "cid": str(client_id),
+                "v": voice,
+                "pos": positioning,
+                "prod": json.dumps(products),
+                "icp": json.dumps(icp),
+                "pp": json.dumps(merged_proofs),
+            },
+        )
+        applied["brand_profile"] = 1
+
+    await db.commit()
+    return {"client_id": str(client_id), "applied": applied}

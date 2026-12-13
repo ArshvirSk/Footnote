@@ -95,7 +95,7 @@ async def schedule_collection(
 
     # 1. Prompts to schedule (active only; optionally one prompt / one client).
     query = (
-        "SELECT p.id, p.client_id, p.text, p.engines, c.settings, c.is_demo "
+        "SELECT p.id, p.client_id, p.text, p.engines, c.settings, c.is_demo, c.country "
         "FROM prompts p JOIN clients c ON p.client_id = c.id WHERE p.is_active = true"
     )
     params: dict[str, Any] = {}
@@ -130,7 +130,7 @@ async def schedule_collection(
             raise ValueError(f"Simulated (-mock) collection is restricted to demo clients (client {cid} has is_demo=false)")
         client_settings = plist[0].settings or {}
         k_runs = int(client_settings.get("run_count", _DEFAULT_K_RUNS)) or _DEFAULT_K_RUNS
-        geo = str(client_settings.get("geo", "IN"))
+        geo = str(client_settings.get("geo") or getattr(plist[0], "country", None) or "US")
         billing = client_settings.get("billing_limits") or {}
         cap = int(billing.get("max_daily_calls", billing.get("max_runs_per_day", settings.default_daily_call_cap)))
 
@@ -522,9 +522,24 @@ async def _store_parsed_answer(*, answer_id: str, client_id: str, raw_answer: An
         bp_products = list(bp_row.products or []) if bp_row and bp_row.products else []
         bp_positioning = bp_row.positioning if bp_row else None
 
-        # Brand mention via the configured judge (aliases + fuzzy variants included);
+        context_terms: list[str] = []
+        for p in bp_products:
+            if isinstance(p, dict):
+                context_terms.extend([str(p.get("name") or ""), str(p.get("description") or "")])
+            elif isinstance(p, str):
+                context_terms.append(p)
+        if bp_positioning:
+            context_terms.append(str(bp_positioning))
+
+        # Brand mention via the configured judge (aliases + fuzzy variants + domain disambiguation);
         # linked = the answer cites our own domain.
-        judge_res = await judge_mention(raw_answer.text, brand_name, aliases)
+        judge_res = await judge_mention(
+            raw_answer.text,
+            brand_name,
+            aliases,
+            domain=brand_domain,
+            context_terms=context_terms,
+        )
         if judge_res:
             acc_status, h_flags = check_brand_accuracy(
                 raw_answer.text,
@@ -553,10 +568,16 @@ async def _store_parsed_answer(*, answer_id: str, client_id: str, raw_answer: An
             )
 
         # Competitor mentions (needed for share of voice, FR-10/13).
-        for competitor_id, name, comp_aliases, _cdom in competitors:
+        for competitor_id, name, comp_aliases, cdom in competitors:
             if name == brand_name:
                 continue
-            hit = find_mention(raw_answer.text, name, *comp_aliases)
+            hit = find_mention(
+                raw_answer.text,
+                name,
+                *comp_aliases,
+                domain=cdom or None,
+                context_terms=context_terms,
+            )
             if hit is None:
                 continue
             await conn.execute(

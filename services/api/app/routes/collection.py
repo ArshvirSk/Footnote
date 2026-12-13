@@ -138,6 +138,11 @@ async def run_engine_check(
     from services.api.app.config import settings
     from services.workers.app.adapters import EngineNotConfiguredError, get_adapter
 
+    client_loc = (
+        await db.execute(text("SELECT country FROM clients WHERE id = :cid"), {"cid": str(client_id)})
+    ).first()
+    probe_geo = (client_loc.country if client_loc and client_loc.country else None) or "US"
+
     all_engines = ["chatgpt", "gemini", "google_aio", "perplexity", "grok", "claude"]
     configured = set(configured_live_engines())
     prices = settings.engine_price_per_call_usd
@@ -163,7 +168,7 @@ async def run_engine_check(
         err_msg: str | None = None
         try:
             adapter = get_adapter(EngineType(eng), allow_mock_fallback=False)
-            ans = await adapter.ask("Reply with exactly OK.", geo="IN", run_index=1)
+            ans = await adapter.ask("Reply with exactly OK.", geo=probe_geo, run_index=1)
             model_label = ans.model_label
             est_cost += prices.get(eng, settings.engine_price_chatgpt_usd)
         except EngineNotConfiguredError as exc:

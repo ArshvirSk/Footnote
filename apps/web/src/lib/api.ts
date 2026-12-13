@@ -74,6 +74,10 @@ export interface Client {
   id: string;
   name: string;
   primary_domain: string;
+  country?: string;
+  language?: string;
+  city?: string | null;
+  currency?: string;
   status: string;
   is_demo: boolean;
 }

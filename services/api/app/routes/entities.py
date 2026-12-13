@@ -7,7 +7,7 @@ ownership) and the prompt research agent (personas). Every query is scoped by
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -20,6 +20,7 @@ from services.api.app.auth import (
     require_roles,
 )
 from services.api.app.db import get_db
+from services.api.app.discovery import discover_competitors
 from services.api.app.logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -158,6 +159,131 @@ async def delete_competitor(
     await db.commit()
     if deleted is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Competitor not found")
+
+
+class CompetitorDiscoverRequest(BaseModel):
+    operator_candidates: list[dict[str, str]] = Field(default_factory=list)
+    crawl_site: bool = True
+
+
+@router.post("/competitors/discover")
+async def run_competitor_discovery(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(*WRITE_ROLES))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    body: CompetitorDiscoverRequest | None = None,
+) -> dict[str, Any]:
+    """Discover proposed competitors from cited answers, site comparison pages, and operator input."""
+    await _check(db, user, client_id)
+    req = body or CompetitorDiscoverRequest()
+    candidates = await discover_competitors(
+        db,
+        client_id,
+        operator_candidates=req.operator_candidates,
+        crawl_site=req.crawl_site,
+    )
+    return {
+        "client_id": str(client_id),
+        "candidates": [
+            {
+                "id": str(c["id"]),
+                "name": c["name"],
+                "domain": c["domain"],
+                "source_type": c["source_type"],
+                "source_url": c["source_url"],
+                "confidence": float(c["confidence"]),
+                "evidence": c["evidence"],
+                "status": c["status"],
+            }
+            for c in candidates
+        ],
+    }
+
+
+@router.get("/competitors/candidates")
+async def list_competitor_candidates(
+    client_id: UUID,
+    user: Annotated[AuthUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[dict[str, Any]]:
+    await _check(db, user, client_id)
+    rows = (
+        await db.execute(
+            text(
+                "SELECT id, name, domain, source_type, source_url, confidence, evidence, status "
+                "FROM competitor_candidates WHERE client_id = :cid ORDER BY confidence DESC, name"
+            ),
+            {"cid": str(client_id)},
+        )
+    ).mappings().all()
+    return [
+        {
+            "id": str(r["id"]),
+            "name": r["name"],
+            "domain": r["domain"],
+            "source_type": r["source_type"],
+            "source_url": r["source_url"],
+            "confidence": float(r["confidence"]),
+            "evidence": r["evidence"],
+            "status": r["status"],
+        }
+        for r in rows
+    ]
+
+
+@router.post("/competitors/candidates/{candidate_id}/approve", response_model=CompetitorResponse)
+async def approve_competitor_candidate(
+    client_id: UUID,
+    candidate_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(*WRITE_ROLES))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CompetitorResponse:
+    """Operator approval gate: promote a proposed candidate into tracked competitors."""
+    await _check(db, user, client_id)
+    cand = (
+        await db.execute(
+            text(
+                "UPDATE competitor_candidates SET status = 'approved', reviewed_at = now() "
+                "WHERE id = :cid_id AND client_id = :cid "
+                "RETURNING name, domain"
+            ),
+            {"cid_id": str(candidate_id), "cid": str(client_id)},
+        )
+    ).first()
+    if cand is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
+
+    comp_id = uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO competitors (id, client_id, name, domain, aliases) "
+            "VALUES (:id, :cid, :name, :dom, '{}'::text[])"
+        ),
+        {"id": str(comp_id), "cid": str(client_id), "name": cand.name, "dom": cand.domain},
+    )
+    await db.commit()
+    return CompetitorResponse(id=comp_id, name=cand.name, domain=cand.domain, aliases=[])
+
+
+@router.post("/competitors/candidates/{candidate_id}/reject")
+async def reject_competitor_candidate(
+    client_id: UUID,
+    candidate_id: UUID,
+    user: Annotated[AuthUser, Depends(require_roles(*WRITE_ROLES))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, str]:
+    await _check(db, user, client_id)
+    res = await db.execute(
+        text(
+            "UPDATE competitor_candidates SET status = 'rejected', reviewed_at = now() "
+            "WHERE id = :cid_id AND client_id = :cid RETURNING id"
+        ),
+        {"cid_id": str(candidate_id), "cid": str(client_id)},
+    )
+    if res.first() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
+    await db.commit()
+    return {"status": "rejected", "id": str(candidate_id)}
 
 
 # ──── Personas ────
