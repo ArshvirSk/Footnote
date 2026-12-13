@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import urlparse
 
-import httpx
 from services.api.app.logging import get_logger
 
 logger = get_logger(__name__)
@@ -190,16 +189,18 @@ class WordPressPublishClient:
 
     async def verify_connection(self) -> dict[str, Any]:
         """Test authentication via GET /wp-json/wp/v2/users/me."""
+        from services.api.app.ssrf import safe_fetch
+
         api_url = f"{self.endpoint}/wp-json/wp/v2/users/me"
-        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
-            try:
-                resp = await client.get(
-                    api_url,
-                    auth=(self.username, self.app_password),
-                    headers={"User-Agent": "Footnote-Publisher/1.0"},
-                )
-            except Exception as exc:
-                raise WordPressClientError(f"Failed to connect to WordPress endpoint: {exc}") from exc
+        try:
+            resp = await safe_fetch(
+                api_url,
+                auth=(self.username, self.app_password),
+                headers={"User-Agent": "Footnote-Publisher/1.0"},
+                timeout=self.timeout,
+            )
+        except Exception as exc:
+            raise WordPressClientError(f"Failed to connect to WordPress endpoint: {exc}") from exc
 
         if resp.status_code == 200:
             return cast(dict[str, Any], resp.json())
@@ -257,21 +258,24 @@ class WordPressPublishClient:
         if tags:
             payload["tags"] = tags
 
+        from services.api.app.ssrf import safe_fetch
+
         api_url = f"{self.endpoint}/wp-json/wp/v2/posts"
-        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
-            try:
-                resp = await client.post(
-                    api_url,
-                    auth=(self.username, self.app_password),
-                    headers={
-                        "User-Agent": "Footnote-Publisher/1.0",
-                        "Content-Type": "application/json",
-                    },
-                    json=payload,
-                )
-            except Exception as exc:
-                logger.error("wordpress_publish_request_failed", endpoint=self.endpoint, error=str(exc))
-                raise WordPressClientError(f"Network error communicating with WordPress: {exc}") from exc
+        try:
+            resp = await safe_fetch(
+                api_url,
+                method="POST",
+                auth=(self.username, self.app_password),
+                headers={
+                    "User-Agent": "Footnote-Publisher/1.0",
+                    "Content-Type": "application/json",
+                },
+                json_body=payload,
+                timeout=self.timeout,
+            )
+        except Exception as exc:
+            logger.error("wordpress_publish_request_failed", endpoint=self.endpoint, error=str(exc))
+            raise WordPressClientError(f"Network error communicating with WordPress: {exc}") from exc
 
         if resp.status_code in (200, 201):
             data = resp.json()

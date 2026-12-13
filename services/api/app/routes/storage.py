@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
@@ -12,6 +13,7 @@ from services.api.app.auth import (
     AuthUser,
     bearer_scheme,
     get_current_user,
+    has_client_access,
     require_roles,
 )
 from services.api.app.db import get_db
@@ -51,6 +53,27 @@ class StorageStatusResponse(BaseModel):
     presigned_urls_enabled: bool
 
 
+async def _authorize_artifact_key(key: str, user: AuthUser, db: AsyncSession) -> None:
+    """Reject path traversal and enforce client/org scoping on tenant-prefixed artifact keys."""
+    clean = (key or "").strip().lstrip("/")
+    if not clean or ".." in clean.split("/"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid artifact key")
+    parts = clean.split("/")
+    if len(parts) >= 2 and parts[0] in ("reports", "clients"):
+        try:
+            cid = UUID(parts[1])
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid client reference in key") from exc
+        await has_client_access(user, cid, db)
+    elif len(parts) >= 2 and parts[0] == "orgs":
+        try:
+            oid = UUID(parts[1])
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid org reference in key") from exc
+        if user.org_id != oid:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+
 @router.get("/status", response_model=StorageStatusResponse)
 async def get_storage_status(
     user: Annotated[AuthUser, Depends(require_roles(*INTERNAL_ROLES))],
@@ -63,8 +86,10 @@ async def get_storage_status(
 async def create_presigned_url(
     req: PresignedUrlRequest,
     user: Annotated[AuthUser, Depends(require_roles(*INTERNAL_ROLES))],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     """Generate a presigned URL for secure artifact upload or download."""
+    await _authorize_artifact_key(req.key, user, db)
     return storage_service.generate_presigned_url(
         key=req.key,
         operation=req.operation,
@@ -90,6 +115,7 @@ async def get_artifact_content(
         user = await get_current_user(request, db, credentials)
         if user.role not in INTERNAL_ROLES:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+        await _authorize_artifact_key(artifact_key, user, db)
 
     result = storage_service.get_artifact(artifact_key)
     if not result:

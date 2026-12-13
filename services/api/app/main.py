@@ -52,7 +52,7 @@ def setup_observability() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan: setup and teardown."""
-    setup_logging(settings.log_level)
+    setup_logging(settings.log_level, environment=settings.environment)
     settings.assert_production_safe()
     setup_observability()
     logger.info("api_starting", environment=settings.environment)
@@ -77,7 +77,21 @@ async def add_security_headers(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    """Attach baseline security headers on all API responses."""
+    """Enforce request size limits and attach security headers (CSP, HSTS, frame-ancestors)."""
+    max_bytes = max(1024, int(settings.max_request_body_bytes))
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > max_bytes:
+                return JSONResponse(status_code=413, content={"detail": "Request payload too large"})
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header"})
+
+    elif request.method in ("POST", "PUT", "PATCH"):
+        body = await request.body()
+        if len(body) > max_bytes:
+            return JSONResponse(status_code=413, content={"detail": "Request payload too large"})
+
     try:
         response = await call_next(request)
     except Exception:
@@ -90,6 +104,22 @@ async def add_security_headers(
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path.startswith("/feeds/"):
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self' 'unsafe-inline'; img-src 'self' https: data:; frame-ancestors 'none'; base-uri 'self'",
+        )
+    else:
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        )
+    if (
+        settings.environment.strip().lower() == "production"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+        or request.url.scheme == "https"
+    ):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if request.url.path.startswith("/api/v1/auth"):
         response.headers["Cache-Control"] = "no-store"
     return response

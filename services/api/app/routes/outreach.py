@@ -306,6 +306,13 @@ async def list_outreach_messages(
     """List messages for an outreach target."""
     await has_client_access(client_id, user, db)
 
+    target_check = await db.execute(
+        text("SELECT id FROM outreach_targets WHERE id = :tid AND client_id = :cid"),
+        {"tid": str(target_id), "cid": str(client_id)},
+    )
+    if not target_check.scalar_one_or_none():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Outreach target not found")
+
     result = await db.execute(
         text("""
             SELECT

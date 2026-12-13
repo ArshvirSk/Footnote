@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from services.api.app.auth import (
+    INTERNAL_ROLES,
     AuthUser,
     MemberRole,
     get_current_user,
@@ -161,7 +162,7 @@ async def trigger_search_sync(
     client_id: UUID,
     days: int = Query(14, ge=1, le=90),
     dry_run: bool = False,
-    user: AuthUser = Depends(get_current_user),
+    user: AuthUser = Depends(require_roles(*INTERNAL_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     """Trigger an on-demand sync of Google Search Console & GA4 telemetry (DO with preview + receipt)."""

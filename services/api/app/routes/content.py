@@ -917,6 +917,15 @@ async def list_versions(
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
+    item_exists = (
+        await db.execute(
+            text("SELECT 1 FROM content_items WHERE id = :iid AND client_id = :cid LIMIT 1"),
+            {"iid": str(item_id), "cid": str(client_id)},
+        )
+    ).first()
+    if not item_exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Content item not found")
+
     res = await db.execute(
         text(
             """
@@ -1010,16 +1019,23 @@ async def create_version(
     if not await has_client_access(user, client_id, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
+    item_check = await db.execute(
+        text("SELECT id FROM content_items WHERE id = :iid AND client_id = :cid"),
+        {"iid": str(item_id), "cid": str(client_id)},
+    )
+    if not item_check.first():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Content item not found")
+
     # Get next version number
     ver_res = await db.execute(
         text(
             """
             SELECT COALESCE(MAX(version_no), 0) + 1 AS next_ver
             FROM content_versions
-            WHERE content_item_id = :iid
+            WHERE content_item_id = :iid AND client_id = :cid
             """
         ),
-        {"iid": str(item_id)},
+        {"iid": str(item_id), "cid": str(client_id)},
     )
     next_ver = ver_res.scalar() or 1
 

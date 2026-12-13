@@ -216,19 +216,50 @@ async def crawl_site_for_proposals(
     default_currency: str = "USD",
 ) -> dict[str, Any]:
     """Crawl a website respecting robots.txt and return proposed-only onboarding artifacts."""
+    from services.api.app.ssrf import SSRFBlockedError, safe_fetch, validate_outbound_url
+
     base_url = _normalize_origin_url(domain)
+    try:
+        base_url = await validate_outbound_url(base_url)
+    except SSRFBlockedError as exc:
+        return {
+            "robots_allowed": False,
+            "pages_crawled": [],
+            "brand_profile": None,
+            "proof_points": [],
+            "personas": [],
+            "competitors": [],
+            "warnings": [f"Blocked target URL ({exc})."],
+        }
+
     parsed_base = urlparse(base_url)
     origin = f"{parsed_base.scheme}://{parsed_base.netloc}"
     robots_url = f"{origin}/robots.txt"
 
     rp = RobotFileParser()
     robots_allowed = True
-    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as http:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as http:
         try:
-            r_resp = await http.get(robots_url, headers={"User-Agent": USER_AGENT})
+            r_resp = await safe_fetch(
+                robots_url,
+                client=http,
+                headers={"User-Agent": USER_AGENT},
+                max_bytes=256 * 1024,
+                max_redirects=2,
+            )
             if r_resp.status_code == 200:
                 rp.parse(r_resp.text.splitlines())
                 robots_allowed = rp.can_fetch(USER_AGENT, base_url)
+        except SSRFBlockedError as exc:
+            return {
+                "robots_allowed": False,
+                "pages_crawled": [],
+                "brand_profile": None,
+                "proof_points": [],
+                "personas": [],
+                "competitors": [],
+                "warnings": [f"Blocked target URL ({exc})."],
+            }
         except Exception:
             robots_allowed = True
 
@@ -245,7 +276,7 @@ async def crawl_site_for_proposals(
             }
 
         try:
-            home_resp = await http.get(base_url, headers={"User-Agent": USER_AGENT})
+            home_resp = await safe_fetch(base_url, client=http, headers={"User-Agent": USER_AGENT})
         except Exception as exc:
             return {
                 "robots_allowed": True,
@@ -301,7 +332,7 @@ async def crawl_site_for_proposals(
         extra_products: list[dict[str, Any]] = []
         for sub in sub_urls:
             try:
-                sr = await http.get(sub, headers={"User-Agent": USER_AGENT})
+                sr = await safe_fetch(sub, client=http, headers={"User-Agent": USER_AGENT})
                 if sr.status_code >= 400:
                     continue
                 pages_crawled.append(str(sr.url))

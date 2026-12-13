@@ -7,7 +7,6 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -421,12 +420,14 @@ async def test_publish_target_connection(
         else:
             api_url = f"{endpoint}/wp-json/wp/v2/users/me"
             try:
-                async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                    resp = await client.get(
-                        api_url,
-                        auth=(username, app_password),
-                        headers={"User-Agent": "Footnote-Publisher/1.0"},
-                    )
+                from services.api.app.ssrf import SSRFBlockedError, safe_fetch
+
+                resp = await safe_fetch(
+                    api_url,
+                    auth=(username, app_password),
+                    headers={"User-Agent": "Footnote-Publisher/1.0"},
+                    timeout=10.0,
+                )
                 latency = round((time.perf_counter() - start_time) * 1000, 2)
 
                 if resp.status_code == 200:
@@ -449,6 +450,13 @@ async def test_publish_target_connection(
                         detail=f"WordPress Error ({resp.status_code}): {resp.text[:200]}",
                         latency_ms=latency,
                     )
+            except SSRFBlockedError as e:
+                latency = round((time.perf_counter() - start_time) * 1000, 2)
+                result = PublishTargetTestResponse(
+                    status="failed",
+                    detail=f"Blocked target URL: {e!s}",
+                    latency_ms=latency,
+                )
             except Exception as e:
                 latency = round((time.perf_counter() - start_time) * 1000, 2)
                 result = PublishTargetTestResponse(

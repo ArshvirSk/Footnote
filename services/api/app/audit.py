@@ -486,10 +486,12 @@ def _score(findings: list[Finding]) -> float:
 
 
 async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[int | None, str, int]:
-    """Return (status_code, text, elapsed_ms). status is None on network error."""
+    """Return (status_code, text, elapsed_ms) using SSRF/size-bounded safe_fetch."""
+    from services.api.app.ssrf import SSRFBlockedError, safe_fetch
+
     started = time.monotonic()
     try:
-        resp = await client.get(url)
+        resp = await safe_fetch(url, client=client, max_bytes=2 * 1024 * 1024, max_redirects=5)
         elapsed = int((time.monotonic() - started) * 1000)
         # Only parse text-ish bodies (skip accidental binary downloads).
         ctype = resp.headers.get("content-type", "")
@@ -504,7 +506,7 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[int | None, str, 
             except OSError:
                 return resp.status_code, "", elapsed
         return resp.status_code, raw.decode("utf-8", "replace"), elapsed
-    except (httpx.HTTPError, UnicodeDecodeError) as exc:
+    except (SSRFBlockedError, httpx.HTTPError, UnicodeDecodeError) as exc:
         logger.warning("audit_fetch_failed", url=url, error=str(exc))
         return None, "", 0
 
@@ -684,7 +686,7 @@ async def run_site_audit(
     speed: dict[str, Any]
 
     async with httpx.AsyncClient(
-        timeout=FETCH_TIMEOUT, follow_redirects=True, transport=transport,
+        timeout=FETCH_TIMEOUT, follow_redirects=False, transport=transport,
         headers={"User-Agent": "FootnoteAuditBot/0.1"},
     ) as client:
         # Homepage

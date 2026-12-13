@@ -168,8 +168,9 @@ async def rebaseline_prompts(
     engine: str | None = None,
     client_id: UUID | None = None,
     prompt_ids: list[UUID] | None = None,
+    org_id: UUID | None = None,
 ) -> int:
-    """Update last_baselined_at timestamp on prompts matching engine/client/ids.
+    """Update last_baselined_at timestamp on prompts matching engine/client/ids/org.
 
     Returns the count of updated prompts.
     """
@@ -179,6 +180,9 @@ async def rebaseline_prompts(
     if client_id:
         clauses.append("client_id = CAST(:client_id AS uuid)")
         params["client_id"] = str(client_id)
+    if org_id:
+        clauses.append("client_id IN (SELECT id FROM clients WHERE org_id = CAST(:org_id AS uuid))")
+        params["org_id"] = str(org_id)
 
     if engine:
         clauses.append("CAST(:engine AS engine_t) = ANY(engines)")

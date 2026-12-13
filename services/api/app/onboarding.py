@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-import httpx
 from services.api.app.audit import parse_html, run_site_audit, suggested_fix
 from services.api.app.config import settings
 from services.api.app.logging import get_logger
@@ -75,38 +74,36 @@ def _starter_prompts_for_brand(
 
 
 async def _fetch_homepage_meta(domain: str) -> dict[str, Any]:
-    """Fetch homepage HTML safely while respecting robots.txt."""
-    from urllib.parse import urlparse
-    from urllib.robotparser import RobotFileParser
+    """Fetch homepage HTML safely while respecting robots.txt and SSRF rules."""
+    from services.api.app.ssrf import RobotsDisallowedError, SSRFBlockedError, safe_fetch
 
     scheme = "http" if domain.startswith(("127.0.0.1", "localhost")) else "https"
     url = domain if domain.startswith(("http://", "https://")) else f"{scheme}://{domain}"
-    parsed = urlparse(url)
-    robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
     try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            rp = RobotFileParser()
-            try:
-                rr = await client.get(robots_url, headers={"User-Agent": "Footnote-Onboarding/1.0"})
-                if rr.status_code == 200:
-                    rp.parse(rr.text.splitlines())
-                    if not rp.can_fetch("Footnote-Onboarding", url):
-                        return {"reachable": False, "robots_blocked": True}
-            except Exception:
-                pass
-            resp = await client.get(url, headers={"User-Agent": "Footnote-Onboarding/1.0"})
-            if resp.status_code >= 400:
-                return {"reachable": False, "status_code": resp.status_code}
-            insights = parse_html(resp.text)
-            return {
-                "reachable": True,
-                "status_code": resp.status_code,
-                "title": insights.title or insights.og_title,
-                "description": insights.description,
-                "jsonld_count": len(insights.jsonld),
-                "word_count": insights.word_count,
-                "snippet": insights.h1_text[:1800],
-            }
+        resp = await safe_fetch(
+            url,
+            headers={"User-Agent": "Footnote-Onboarding/1.0"},
+            timeout=10.0,
+            respect_robots=True,
+            user_agent="Footnote-Onboarding",
+        )
+        if resp.status_code >= 400:
+            return {"reachable": False, "status_code": resp.status_code}
+        insights = parse_html(resp.text)
+        return {
+            "reachable": True,
+            "status_code": resp.status_code,
+            "title": insights.title or insights.og_title,
+            "description": insights.description,
+            "jsonld_count": len(insights.jsonld),
+            "word_count": insights.word_count,
+            "snippet": insights.h1_text[:1800],
+        }
+    except RobotsDisallowedError:
+        return {"reachable": False, "robots_blocked": True}
+    except SSRFBlockedError as exc:
+        logger.warning("onboarding_ssrf_blocked", domain=domain, error=str(exc)[:150])
+        return {"reachable": False, "ssrf_blocked": True, "error": str(exc)[:150]}
     except Exception as exc:
         logger.info("onboarding_homepage_fetch_skipped", domain=domain, error=str(exc)[:150])
         return {"reachable": False, "error": str(exc)[:150]}

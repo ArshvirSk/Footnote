@@ -237,8 +237,12 @@ async def preview_llms_txt(
 
 
 @feeds_public_router.get("/feeds/{client_id}/{filename}")
-async def serve_built_feed_file(client_id: UUID, filename: str) -> Response:
-    """Serve pre-rendered Hosted Edge Feeds HTML/sitemap over HTTP cleanly for real verification."""
+async def serve_built_feed_file(
+    client_id: UUID,
+    filename: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    """Serve pre-rendered Hosted Edge Feeds HTML/sitemap ONLY for published content items."""
     from pathlib import Path
 
     from services.workers.app.feeds_builder import FEEDS_BUILD_BASE
@@ -246,6 +250,41 @@ async def serve_built_feed_file(client_id: UUID, filename: str) -> Response:
     safe_name = Path(filename).name
     if safe_name != filename or not safe_name.endswith((".html", ".xml")):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid feed filename")
+
+    client_row = (
+        await db.execute(text("SELECT id FROM clients WHERE id = :cid LIMIT 1"), {"cid": str(client_id)})
+    ).first()
+    if client_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feed page not found")
+
+    if safe_name in ("index.html", "sitemap.xml"):
+        pub_exists = (
+            await db.execute(
+                text("SELECT 1 FROM content_items WHERE client_id = :cid AND status = 'published' LIMIT 1"),
+                {"cid": str(client_id)},
+            )
+        ).first()
+        if pub_exists is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No published feed content")
+    else:
+        slug_part = safe_name[:-5]
+        pub_match = (
+            await db.execute(
+                text(
+                    """
+                    SELECT 1
+                    FROM content_items ci
+                    WHERE ci.client_id = :cid
+                      AND ci.status = 'published'
+                      AND (ci.slug = :slug OR ci.published_url LIKE :suffix)
+                    LIMIT 1
+                    """
+                ),
+                {"cid": str(client_id), "slug": slug_part, "suffix": f"%/{safe_name}"},
+            )
+        ).first()
+        if pub_match is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feed page not found")
 
     base_dir = (FEEDS_BUILD_BASE / str(client_id)).resolve()
     target_path = (base_dir / safe_name).resolve()

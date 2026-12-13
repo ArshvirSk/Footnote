@@ -12,7 +12,6 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-import httpx
 from services.api.app.config import settings
 from services.api.app.crypto import decrypt_credentials
 from services.api.app.db import engine
@@ -264,18 +263,21 @@ async def run_publisher(ctx: dict[str, Any], draft_id: str, client_id: str) -> d
             external_id = f"wh-{int(datetime.now(UTC).timestamp())}"
             live_url = config.get("public_base_url") or f"https://{client_domain}/blog/{slugify(title)}"
             if webhook_url:
-                async with httpx.AsyncClient(timeout=10.0) as client:
-                    await client.post(
-                        webhook_url,
-                        json={
-                            "event": "content.published",
-                            "client_id": client_id,
-                            "content_item_id": draft_id,
-                            "title": title,
-                            "body_md": body_md,
-                            "published_url": live_url,
-                        },
-                    )
+                from services.api.app.ssrf import safe_fetch
+
+                await safe_fetch(
+                    webhook_url,
+                    method="POST",
+                    json_body={
+                        "event": "content.published",
+                        "client_id": client_id,
+                        "content_item_id": draft_id,
+                        "title": title,
+                        "body_md": body_md,
+                        "published_url": live_url,
+                    },
+                    timeout=10.0,
+                )
         else:
             # Generic fallback
             slug = slugify(title)
@@ -403,15 +405,16 @@ async def verify_publication(ctx: dict[str, Any], client_id: str, draft_id: str,
     error_msg: str | None = None
 
     try:
-        # Check if URL is live
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            try:
-                resp = await client.get(url, headers={"User-Agent": "Footnote-Verifier/1.0"})
-                status_code = resp.status_code
-                is_live = status_code == 200
-                if is_live:
-                    _page_title, canonical_url, jsonld_valid = _extract_meta_from_html(resp.text)
-            except Exception as net_exc:
+        # Check if URL is live (SSRF-validated)
+        from services.api.app.ssrf import safe_fetch
+
+        try:
+            resp = await safe_fetch(url, headers={"User-Agent": "Footnote-Verifier/1.0"}, timeout=10.0)
+            status_code = resp.status_code
+            is_live = status_code == 200
+            if is_live:
+                _page_title, canonical_url, jsonld_valid = _extract_meta_from_html(resp.text)
+        except Exception as net_exc:
                 # If network fails in a test or mock sandbox URL, check local static file or handle gracefully
                 error_msg = f"Network connection failed: {net_exc}"
                 slug_match = re.search(r"/([^/]+)\.html$", url)

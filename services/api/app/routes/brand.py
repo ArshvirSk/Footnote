@@ -37,6 +37,7 @@ from services.api.app.embeddings import (
     embedding_cost_usd,
 )
 from services.api.app.logging import get_logger
+from services.api.app.ssrf import RobotsDisallowedError, SSRFBlockedError, safe_fetch
 from services.api.app.text import chunk_text, html_to_text
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -342,9 +343,18 @@ async def ingest_brand_memory(
         if not body.url:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="url is required for kind=url")
         try:
-            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-                res = await client.get(body.url, headers={"User-Agent": "FootnoteBot/1.0 (+brand-memory)"})
-                res.raise_for_status()
+            res = await safe_fetch(
+                body.url,
+                headers={"User-Agent": "FootnoteBot/1.0 (+brand-memory)"},
+                timeout=15.0,
+                respect_robots=True,
+                user_agent="FootnoteBot",
+            )
+            res.raise_for_status()
+        except RobotsDisallowedError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except SSRFBlockedError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not fetch URL: {exc}") from exc
         raw = res.text

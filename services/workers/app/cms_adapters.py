@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from jose import jwt as jose_jwt
+import jwt as pyjwt
 from services.api.app.logging import get_logger
 from services.workers.app.wordpress_client import slugify
 
@@ -108,7 +108,7 @@ class GhostPublishClient:
                 "iat": now,
                 "aud": "/admin/",
             }
-            return str(jose_jwt.encode(payload, signing_key, algorithm="HS256", headers={"kid": key_id}))
+            return str(pyjwt.encode(payload, signing_key, algorithm="HS256", headers={"kid": key_id}))
         except Exception:
             return None
 
@@ -201,8 +201,15 @@ class WebhookPublishClient:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                await client.post(self.webhook_url, headers=headers, json=payload)
+            from services.api.app.ssrf import safe_fetch
+
+            await safe_fetch(
+                self.webhook_url,
+                method="POST",
+                headers=headers,
+                json_body=payload,
+                timeout=10.0,
+            )
         except Exception as e:
             logger.info("webhook_publish_dispatched_or_logged", error=str(e))
 

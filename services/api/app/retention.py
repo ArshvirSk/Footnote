@@ -41,10 +41,12 @@ async def prune_database_records(
     agent_runs_days: int = 90,
     audit_logs_days: int = 180,
     client_id: UUID | None = None,
+    org_id: UUID | None = None,
 ) -> dict[str, Any]:
     """Prune expired error logs, failed runs, and stale answers beyond retention thresholds.
 
-    Preserves all aggregated daily metrics and content inventory.
+    Preserves all aggregated daily metrics and content inventory. Scoped to ``org_id``
+    when provided so operators cannot prune records across organizations.
     """
     now = datetime.now(UTC)
     failed_cutoff = now - timedelta(days=failed_answers_days)
@@ -61,8 +63,11 @@ async def prune_database_records(
 
     client_filter = ""
     if client_id:
-        client_filter = " AND client_id = :cid"
+        client_filter += " AND client_id = :cid"
         params["cid"] = str(client_id)
+    if org_id:
+        client_filter += " AND client_id IN (SELECT id FROM clients WHERE org_id = :oid)"
+        params["oid"] = str(org_id)
 
     # 1. Prune failed or error answers older than failed_answers_days
     q_failed_answers = f"""
@@ -95,9 +100,11 @@ async def prune_database_records(
     # 4. Prune old audit logs older than audit_logs_days (if no client filter)
     pruned_audits = 0
     if not client_id:
-        q_audits = """
+        audit_org_filter = " AND org_id = :oid" if org_id else ""
+        q_audits = f"""
             DELETE FROM audit_log
             WHERE at < :audit_cutoff
+            {audit_org_filter}
         """
         res_audits = await db.execute(text(q_audits), params)
         pruned_audits = int(getattr(res_audits, "rowcount", 0) or 0)

@@ -20,6 +20,7 @@ from services.api.app.auth import (
     require_roles,
 )
 from services.api.app.config import settings
+from services.api.app.crypto import reencrypt_all_secrets
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
 from services.api.app.model_detector import (
@@ -653,7 +654,7 @@ async def list_audit_logs(
     params: dict[str, Any] = {"limit": limit, "offset": offset}
 
     if user.org_id:
-        where_clauses.append("(a.org_id = :org_id OR a.org_id IS NULL)")
+        where_clauses.append("a.org_id = :org_id")
         params["org_id"] = str(user.org_id)
     if actor:
         where_clauses.append("a.actor = :actor")
@@ -1232,6 +1233,8 @@ async def trigger_rebaseline(
     dry_run: bool = False,
 ) -> Any:
     """Trigger re-baselining of prompts for a newly drifted or upgraded model."""
+    if req.client_id:
+        await has_client_access(user, req.client_id, db)
     if dry_run:
         preview = await preview_rebaseline(db, engine=req.engine, client_id=req.client_id)
         return JSONResponse(status_code=200, content=preview.model_dump())
@@ -1240,6 +1243,7 @@ async def trigger_rebaseline(
         engine=req.engine,
         client_id=req.client_id,
         prompt_ids=req.prompt_ids,
+        org_id=user.org_id,
     )
 
     await record_audit_event(
@@ -1289,7 +1293,7 @@ async def rebaseline_for_release(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model release event not found")
 
     engine = event_row["engine"]
-    updated = await rebaseline_prompts(db, engine=engine)
+    updated = await rebaseline_prompts(db, engine=engine, org_id=user.org_id)
 
     await record_audit_event(
         db,
@@ -1367,6 +1371,8 @@ async def prune_maintenance_data(
     dry_run: bool = False,
 ) -> Any:
     """Prune expired error logs, failed runs, and stale historical answers."""
+    if req.client_id:
+        await has_client_access(user, req.client_id, db)
     if dry_run:
         preview = await preview_maintenance_prune(
             db,
@@ -1384,6 +1390,7 @@ async def prune_maintenance_data(
         agent_runs_days=req.agent_runs_days,
         audit_logs_days=req.audit_logs_days,
         client_id=req.client_id,
+        org_id=user.org_id,
     )
 
     await record_audit_event(
@@ -1398,4 +1405,25 @@ async def prune_maintenance_data(
         },
     )
     await db.commit()
+    return result
+
+
+@router.post("/maintenance/reencrypt")
+async def reencrypt_secrets_endpoint(
+    user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Rotate/re-encrypt stored credential blobs onto the current active ENCRYPTION_KEY."""
+    result = await reencrypt_all_secrets(db, dry_run=dry_run)
+    if not dry_run:
+        await record_audit_event(
+            db,
+            org_id=user.org_id,
+            actor=user.user_id,
+            action="maintenance.reencrypted",
+            entity="secrets",
+            meta=result,
+        )
+        await db.commit()
     return result
