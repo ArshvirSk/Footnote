@@ -104,8 +104,14 @@ def test_preview_dry_run_endpoints_compute_real_counts_without_mutating(
         assert col_live.status_code == 200
         col_data = col_live.json()
         assert col_data["counts"]["prompts_targeted"] == 2
-        assert col_data["counts"]["runs_to_queue"] > 0
-        assert col_data["estimated_api_calls"] == col_data["counts"]["runs_to_queue"]
+        # With zero keys configured in isolated test env, runs_to_queue must be 0 and
+        # both default engines must be listed under unavailable_engines.
+        assert col_data["counts"]["runs_to_queue"] == 0
+        assert col_data["estimated_api_calls"] == 0
+        assert col_data["estimated_cost_usd"] == 0.0
+        assert any("chatgpt" in u and "missing key" in u for u in col_data["unavailable_engines"])
+        assert any("gemini" in u and "missing key" in u for u in col_data["unavailable_engines"])
+        assert any("Will not run (missing key / no credits)" in w for w in col_data["warnings"])
 
         col_mock_blocked = client.post(
             f"/api/v1/clients/{cid}/collection/run?dry_run=true",
@@ -228,6 +234,75 @@ def test_admin_previews_and_client_activity_endpoint(
         headers_b = _auth_headers(client, "user_b@test.com")
         act_b = client.get(f"/api/v1/clients/{cid}/activity", headers=headers_b)
         assert act_b.status_code == 403
+    finally:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM clients WHERE id = %s", (cid,))
+        conn.close()
+
+
+def test_collection_preview_counts_only_available_engines_and_lists_unavailable(
+    client: TestClient,
+    seed_test_tenants: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preview counts only configured, credit-available engines and lists missing-key / no-credits separately."""
+    from services.api.app.config import settings
+
+    headers = _auth_headers(client, "user_a@test.com")
+    res = client.post(
+        "/api/v1/clients",
+        json={"name": "Preview Engine Filter Co", "primary_domain": "enginefilter.example"},
+        headers=headers,
+    )
+    assert res.status_code == 201
+    cid = res.json()["id"]
+
+    conn = psycopg2.connect(get_admin_dsn())
+    conn.autocommit = True
+    try:
+        pr = client.post(
+            f"/api/v1/clients/{cid}/prompts",
+            headers=headers,
+            json={
+                "text": "Best compliance platform for SaaS?",
+                "engines": ["chatgpt", "gemini", "perplexity"],
+            },
+        )
+        assert pr.status_code == 201
+        pid = pr.json()["id"]
+
+        # Configure OpenAI + Gemini keys, leave Perplexity missing, and record a 402 no-credits failure on Gemini
+        monkeypatch.setattr(settings, "openai_api_key", "sk-test-available")
+        monkeypatch.setattr(settings, "gemini_api_key", "gm-test-depleted")
+        monkeypatch.setattr(settings, "perplexity_api_key", "")
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO answers (client_id, prompt_id, engine, mode, run_index, status, error, collected_at)
+                VALUES (%s, %s, 'gemini', 'api', 99, 'failed',
+                        'HTTP 402: {"error":{"code":402,"message":"Your prepayment credits are depleted","status":"RESOURCE_EXHAUSTED"}}',
+                        now())
+                """,
+                (cid, pid),
+            )
+
+        prev = client.post(
+            f"/api/v1/clients/{cid}/collection/run?dry_run=true",
+            json={"mock": False},
+            headers=headers,
+        )
+        assert prev.status_code == 200, prev.text
+        data = prev.json()
+
+        # Only chatgpt (k=3 runs) is counted; gemini (no credits) & perplexity (missing key) excluded
+        assert data["counts"]["engines"] == 1
+        assert data["counts"]["runs_to_queue"] == 3
+        assert data["estimated_api_calls"] == 3
+        assert data["estimated_cost_usd"] == round(3 * settings.engine_price_chatgpt_usd, 4)
+        assert any("gemini" in u and "no credits" in u for u in data["unavailable_engines"])
+        assert any("perplexity" in u and "missing key" in u for u in data["unavailable_engines"])
+        assert all("chatgpt" not in u for u in data["unavailable_engines"])
+        assert any("Will not run (missing key / no credits)" in w for w in data["warnings"])
     finally:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM clients WHERE id = %s", (cid,))

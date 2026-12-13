@@ -34,6 +34,78 @@ class ActionPreviewPayload(BaseModel):
     reversible: bool = True
     reversibility_note: str = ""
     warnings: list[str] = []
+    unavailable_engines: list[str] = []
+
+
+_CREDIT_ERROR_MARKERS = (
+    "credit_balance_exhausted",
+    "insufficient_quota",
+    "no credits remaining",
+    "prepayment credits are depleted",
+    "resource_exhausted",
+    "http 402",
+    "payment required",
+    "quota exceeded",
+)
+
+
+def _is_credit_exhausted_error(err: str | None) -> bool:
+    low = (err or "").lower()
+    return any(marker in low for marker in _CREDIT_ERROR_MARKERS)
+
+
+async def engine_availability_status(
+    db: AsyncSession,
+    engines: set[str] | list[str],
+    *,
+    client_id: UUID | None = None,
+) -> tuple[set[str], dict[str, str]]:
+    """Classify each requested engine as available or unavailable (missing key / no credits)."""
+    live_configured = set(configured_live_engines())
+    unavailable: dict[str, str] = {}
+    to_check_db: list[str] = []
+
+    for eng in sorted({str(e) for e in engines}):
+        if eng not in live_configured:
+            unavailable[eng] = "missing key"
+        else:
+            to_check_db.append(eng)
+
+    if to_check_db:
+        client_filter = "client_id = :cid AND " if client_id is not None else ""
+        params: dict[str, Any] = {"engines": to_check_db}
+        if client_id is not None:
+            params["cid"] = str(client_id)
+        rows = (
+            await db.execute(
+                text(
+                    f"SELECT DISTINCT ON (engine) engine::text AS eng, status::text AS st, error "
+                    f"FROM answers "
+                    f"WHERE {client_filter}engine::text = ANY(:engines) "
+                    f"  AND status IN ('succeeded', 'failed') "
+                    f"  AND COALESCE(model_label, '') NOT LIKE '%-mock' "
+                    f"  AND COALESCE((raw_json->>'mock')::boolean, false) = false "
+                    f"ORDER BY engine, collected_at DESC NULLS LAST, run_day DESC NULLS LAST, id DESC"
+                ),
+                params,
+            )
+        ).all()
+        for r in rows:
+            if r.st == "failed" and _is_credit_exhausted_error(r.error):
+                unavailable[str(r.eng)] = "no credits"
+
+        # gemini and google_aio share the same billing account when configured with the same API key
+        if (
+            settings.gemini_api_key
+            and settings.google_aio_api_key == settings.gemini_api_key
+            and (unavailable.get("gemini") == "no credits" or unavailable.get("google_aio") == "no credits")
+        ):
+            for shared_eng in ("gemini", "google_aio"):
+                if shared_eng in to_check_db:
+                    unavailable[shared_eng] = "no credits"
+
+    available = {str(e) for e in engines if str(e) not in unavailable}
+    return available, unavailable
 
 
 def configured_live_engines() -> list[str]:
@@ -201,6 +273,19 @@ async def preview_collection_run(
         ).all()
     }
 
+    requested_engines: set[str] = set()
+    for pr in prompt_rows:
+        for eng in list(pr.engines or ["chatgpt", "gemini"]):
+            requested_engines.add(str(eng))
+
+    unavailable_map: dict[str, str] = {}
+    if mock:
+        available_engines = set(requested_engines)
+    else:
+        available_engines, unavailable_map = await engine_availability_status(
+            db, requested_engines, client_id=client_id
+        )
+
     engines_set: set[str] = set()
     to_schedule = 0
     already_scheduled = 0
@@ -209,6 +294,8 @@ async def preview_collection_run(
         p_engines = list(pr.engines or ["chatgpt", "gemini"])
         for eng in p_engines:
             e_str = str(eng)
+            if e_str not in available_engines:
+                continue
             engines_set.add(e_str)
             if (str(pr.id), e_str) in existing_pairs:
                 # manual trigger adds 1 extra fresh run if today's k already exist
@@ -222,8 +309,6 @@ async def preview_collection_run(
     remaining_cap = max(0, daily_cap - used_today)
     skipped_cap = max(0, to_schedule - remaining_cap)
     effective_runs = min(to_schedule, remaining_cap)
-    live_configured = set(configured_live_engines())
-    unconfigured = sorted(e for e in engines_set if e not in live_configured) if not mock else []
 
     if mock or effective_runs == 0 or to_schedule == 0:
         est_cost = 0.0
@@ -235,21 +320,34 @@ async def preview_collection_run(
             4,
         )
     warnings: list[str] = []
-    if unconfigured and not mock:
-        warnings.append(
-            f"No live API key configured for: {', '.join(unconfigured)}. Those engine runs may fail unless keys are set or Simulated Demo mode is used."
-        )
+    unavailable_lines = [
+        f"{eng}: will not run ({reason})" for eng, reason in sorted(unavailable_map.items())
+    ]
+    if unavailable_map and not mock:
+        summary_unavail = ", ".join(f"{eng} ({reason})" for eng, reason in sorted(unavailable_map.items()))
+        warnings.append(f"Will not run (missing key / no credits): {summary_unavail}.")
     if skipped_cap > 0:
         warnings.append(f"Daily call cap ({daily_cap}/day, {used_today} used today) will skip {skipped_cap} queued run(s).")
 
     scope_label = "1 prompt" if prompt_id else f"{len(prompt_rows)} active prompt(s)"
+    counts: dict[str, int | float | str] = {
+        "prompts_targeted": len(prompt_rows),
+        "engines": len(engines_set),
+        "runs_to_queue": effective_runs,
+        "already_ran_today": already_scheduled,
+        "skipped_by_cap": skipped_cap,
+        "mode": "simulated (-mock)" if mock else "live API",
+    }
+    if unavailable_map and not mock:
+        counts["unavailable_engines"] = ", ".join(f"{eng} ({reason})" for eng, reason in sorted(unavailable_map.items()))
+
     return ActionPreviewPayload(
         action_key="collection.run",
         title=f"{'Simulate' if mock else 'Run live'} collection on {len(engines_set)} engine(s)",
         kind="DO",
         summary=f"Queues {effective_runs} {'simulated (-mock)' if mock else 'live'} answer run(s) across {scope_label}.",
         what_will_happen=[
-            f"Target {scope_label} across engines: {', '.join(sorted(engines_set)) or 'none'}.",
+            f"Target {scope_label} across available engines: {', '.join(sorted(engines_set)) or 'none'}.",
             f"Enqueue {effective_runs} new run(s) for UTC day {today.isoformat()} ({skipped_cap} skipped by daily cap {daily_cap}).",
             "Analyze brand mentions, competitor mentions, and citations on completed runs.",
         ],
@@ -257,14 +355,7 @@ async def preview_collection_run(
             "Will NOT overwrite or delete earlier answer runs from today or prior days.",
             "Will NOT edit prompts, brand profiles, or publish any content.",
         ],
-        counts={
-            "prompts_targeted": len(prompt_rows),
-            "engines": len(engines_set),
-            "runs_to_queue": effective_runs,
-            "already_ran_today": already_scheduled,
-            "skipped_by_cap": skipped_cap,
-            "mode": "simulated (-mock)" if mock else "live API",
-        },
+        counts=counts,
         estimated_api_calls=0 if mock else effective_runs,
         estimated_cost_usd=est_cost,
         estimated_seconds=max(3, min(120, effective_runs // 4 + 3)),
@@ -272,6 +363,7 @@ async def preview_collection_run(
         reversible=False,
         reversibility_note="Collected answers are stored permanently in audit/collection history.",
         warnings=warnings,
+        unavailable_engines=unavailable_lines if not mock else [],
     )
 
 

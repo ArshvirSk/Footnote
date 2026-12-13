@@ -122,6 +122,19 @@ export default function ActionPreview({
                 </div>
               )}
 
+              {(preview.unavailable_engines?.length ?? 0) > 0 && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5 text-xs text-slate-700">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Will not run (missing key / no credits)
+                  </div>
+                  <ul className="space-y-1 font-mono text-[11px]">
+                    {(preview.unavailable_engines ?? []).map((item) => (
+                      <li key={item}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {optionToggle && (
                 <label className="flex items-start gap-3 p-3.5 rounded-xl border border-sky-200 bg-sky-50/50 cursor-pointer">
                   <input

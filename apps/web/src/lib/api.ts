@@ -53,6 +53,7 @@ export interface ActionPreviewPayload {
   reversible: boolean;
   reversibility_note: string;
   warnings?: string[];
+  unavailable_engines?: string[];
 }
 
 export interface ClientActivityItem {
