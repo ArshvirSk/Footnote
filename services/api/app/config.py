@@ -24,6 +24,28 @@ class Settings(BaseSettings):
     # Auth
     supabase_jwt_secret: str = "super-secret-jwt-key-for-local-dev-change-me"
     supabase_service_role_key: str = ""
+    app_base_url: str = "http://localhost:3000"
+    access_token_ttl_minutes: int = 15
+    refresh_token_ttl_days: int = 14
+    require_verified_email: bool = True
+    cookie_secure: bool = False
+    cookie_samesite: str = "lax"
+    auth_rate_limit_max: int = 20
+    auth_rate_limit_window_seconds: int = 60
+    auth_lockout_threshold: int = 5
+    auth_lockout_minutes: int = 15
+
+    # Transactional Email (SMTP; omitted in dev/test -> local in-memory outbox)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = "noreply@example.com"
+    smtp_use_tls: bool = True
+
+    @property
+    def effective_cookie_secure(self) -> bool:
+        return self.cookie_secure or (self.environment or "").strip().lower() == "production"
 
     # Encryption for CMS creds and OAuth tokens
     encryption_key: str = ""

@@ -443,6 +443,18 @@ async def create_user(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="At least one client_id must be assigned for client portal roles",
             )
+        if user.org_id:
+            valid_rows = (
+                await db.execute(
+                    text("SELECT id FROM clients WHERE org_id = :oid AND id = ANY(:cids)"),
+                    {"oid": str(user.org_id), "cids": [str(c) for c in req.client_ids]},
+                )
+            ).all()
+            if len({r.id for r in valid_rows}) != len(set(req.client_ids)):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cannot assign client_ids outside your organization",
+                )
         # Remove any org_members entries
         await db.execute(
             text("DELETE FROM org_members WHERE user_id = :uid"),
@@ -489,8 +501,25 @@ async def update_user(
     if not existing_item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    if user.org_id and existing_item.org_id and existing_item.org_id != user.org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User belongs to another organization")
+
+    old_role = existing_item.role
     new_role = req.role if req.role is not None else MemberRole(existing_item.role)
     new_client_ids = req.client_ids if req.client_ids is not None else existing_item.client_ids
+
+    if new_role in PORTAL_ROLES and user.org_id and new_client_ids:
+        valid_rows = (
+            await db.execute(
+                text("SELECT id FROM clients WHERE org_id = :oid AND id = ANY(:cids)"),
+                {"oid": str(user.org_id), "cids": [str(c) for c in new_client_ids]},
+            )
+        ).all()
+        if len({r.id for r in valid_rows}) != len(set(new_client_ids)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot assign client_ids outside your organization",
+            )
 
     if new_role in INTERNAL_ROLES:
         org_id = user.org_id or existing_item.org_id
@@ -529,6 +558,30 @@ async def update_user(
                 {"cid": str(cid), "uid": str(user_id), "role": new_role.value},
             )
 
+    if new_role.value != old_role:
+        await db.execute(
+            text("UPDATE auth.users SET session_version = session_version + 1, updated_at = now() WHERE id = :uid"),
+            {"uid": str(user_id)},
+        )
+        await db.execute(
+            text("UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, now()) WHERE user_id = :uid"),
+            {"uid": str(user_id)},
+        )
+        await record_audit_event(
+            db,
+            org_id=user.org_id,
+            actor=user.user_id,
+            action="user.role_changed",
+            entity="user",
+            entity_id=user_id,
+            meta={
+                "email": existing_item.email,
+                "old_role": old_role,
+                "new_role": new_role.value,
+                "client_ids": [str(c) for c in new_client_ids],
+            },
+        )
+
     await record_audit_event(
         db,
         org_id=user.org_id,
@@ -552,13 +605,21 @@ async def delete_user(
     user: Annotated[AuthUser, Depends(require_roles(MemberRole.OWNER, MemberRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    """Revoke user access and membership from all orgs and clients."""
+    """Revoke user access and membership from all orgs and clients, invalidating active sessions."""
     await db.execute(
         text("DELETE FROM org_members WHERE user_id = :uid"),
         {"uid": str(user_id)},
     )
     await db.execute(
         text("DELETE FROM client_members WHERE user_id = :uid"),
+        {"uid": str(user_id)},
+    )
+    await db.execute(
+        text("UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, now()) WHERE user_id = :uid"),
+        {"uid": str(user_id)},
+    )
+    await db.execute(
+        text("UPDATE auth.users SET session_version = session_version + 1, updated_at = now() WHERE id = :uid"),
         {"uid": str(user_id)},
     )
     await record_audit_event(

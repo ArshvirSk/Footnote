@@ -102,7 +102,7 @@ app.add_middleware(
     allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Internal-Service", "Stripe-Signature"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Internal-Service", "Stripe-Signature"],
 )
 
 # Mount routes

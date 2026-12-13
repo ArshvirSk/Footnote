@@ -15,6 +15,10 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel
+from services.api.app.auth_security import (
+    ACCESS_COOKIE_NAME,
+    validate_csrf_for_cookie_request,
+)
 from services.api.app.config import settings
 from services.api.app.db import get_db
 from services.api.app.logging import get_logger
@@ -52,6 +56,8 @@ class AuthUser(BaseModel):
 
     user_id: UUID
     email: str
+    full_name: str | None = None
+    email_verified: bool = False
     org_id: UUID | None = None
     role: MemberRole | None = None
     client_ids: list[UUID] = []
@@ -62,7 +68,7 @@ class AuthUser(BaseModel):
 
 
 async def _decode_jwt(token: str) -> dict[str, str | int | bool]:
-    """Decode and verify a Supabase JWT."""
+    """Decode and verify a Supabase/Footnote JWT."""
     try:
         payload: dict[str, str | int | bool] = jwt.decode(
             token,
@@ -77,6 +83,31 @@ async def _decode_jwt(token: str) -> dict[str, str | int | bool]:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
         ) from exc
+
+
+async def _get_user_auth_meta(
+    user_id: UUID, db: AsyncSession
+) -> tuple[int | None, bool, str | None]:
+    """Read session_version, email_verified, and full_name from auth.users."""
+    res = await db.execute(
+        text(
+            """
+            SELECT session_version, email_verified, full_name
+            FROM auth.users
+            WHERE id = :uid
+            LIMIT 1
+            """
+        ),
+        {"uid": str(user_id)},
+    )
+    row = res.first()
+    if row is None:
+        return None, False, None
+    return (
+        int(row.session_version) if row.session_version is not None else 1,
+        bool(row.email_verified),
+        str(row.full_name) if row.full_name else None,
+    )
 
 
 async def _get_user_context(
@@ -111,17 +142,32 @@ async def get_current_user(
     db: Annotated[AsyncSession, Depends(get_db)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
 ) -> AuthUser:
-    """FastAPI dependency: extract and validate the current user from JWT.
+    """FastAPI dependency: extract and validate the current user from Bearer JWT or httpOnly cookie.
 
-    Also sets the PostgreSQL session variable so RLS policies work.
+    Enforces CSRF on cookie-authenticated state-changing requests, verifies session_version
+    for instant logout-everywhere invalidation, and sets PostgreSQL RLS session context.
     """
-    if credentials is None:
+    raw_token: str | None = None
+    via_cookie = False
+
+    if credentials is not None and credentials.credentials:
+        raw_token = credentials.credentials
+    else:
+        cookie_token = request.cookies.get(ACCESS_COOKIE_NAME)
+        if cookie_token:
+            raw_token = cookie_token
+            via_cookie = True
+
+    if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing authorization header",
+            detail="Missing authorization credentials",
         )
 
-    payload = await _decode_jwt(credentials.credentials)
+    if via_cookie:
+        validate_csrf_for_cookie_request(request)
+
+    payload = await _decode_jwt(raw_token)
     sub = payload.get("sub")
     if not sub or not isinstance(sub, str):
         raise HTTPException(
@@ -129,8 +175,24 @@ async def get_current_user(
             detail="Invalid token: missing sub claim",
         )
 
-    user_id = UUID(sub)
+    try:
+        user_id = UUID(sub)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token: malformed sub claim",
+        ) from exc
+
     email = str(payload.get("email", ""))
+
+    # Verify session_version against auth.users when token carries `sv`
+    db_sv, email_verified, full_name = await _get_user_auth_meta(user_id, db)
+    token_sv = payload.get("sv")
+    if token_sv is not None and (db_sv is None or int(token_sv) != db_sv):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session revoked or expired",
+        )
 
     # Set the JWT claim for RLS. set_config(..., is_local=true) == SET LOCAL,
     # but accepts a bind parameter (SET does not).
@@ -144,6 +206,8 @@ async def get_current_user(
     return AuthUser(
         user_id=user_id,
         email=email,
+        full_name=full_name,
+        email_verified=email_verified,
         org_id=org_id,
         role=role,
         client_ids=client_ids,

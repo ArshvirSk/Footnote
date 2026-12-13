@@ -125,6 +125,8 @@ class ClientLocaleUpdateRequest(BaseModel):
 class MeResponse(BaseModel):
     user_id: UUID
     email: str
+    full_name: str | None = None
+    email_verified: bool = False
     org_id: UUID | None = None
     role: MemberRoleType | None = None
     client_ids: list[UUID] = []
