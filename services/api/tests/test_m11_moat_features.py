@@ -234,13 +234,29 @@ def test_onboarding_auto_calibrate_and_edge_telemetry(
     assert len(cal_data["steps"]) >= 5
     assert len(cal_data["created_prompts_sample"]) >= 1
 
-    # Simulated baseline run succeeds explicitly without consuming live engine quota
-    sim = client.post(
+    # Simulated baseline run is blocked on non-demo websites and succeeds explicitly on is_demo=true
+    sim_blocked = client.post(
         f"/api/v1/clients/{temp_client_id}/collection/run",
         headers=_auth(tok),
         json={"mock": True},
     )
-    assert sim.status_code == 202, sim.text
+    assert sim_blocked.status_code == 400, sim_blocked.text
+
+    demo_conn = psycopg2.connect(get_admin_dsn())
+    demo_conn.autocommit = True
+    try:
+        with demo_conn.cursor() as cur:
+            cur.execute("UPDATE clients SET is_demo = TRUE WHERE id = %s", (temp_client_id,))
+        sim = client.post(
+            f"/api/v1/clients/{temp_client_id}/collection/run",
+            headers=_auth(tok),
+            json={"mock": True},
+        )
+        assert sim.status_code == 202, sim.text
+    finally:
+        with demo_conn.cursor() as cur:
+            cur.execute("UPDATE clients SET is_demo = FALSE WHERE id = %s", (temp_client_id,))
+        demo_conn.close()
     health = client.get(f"/api/v1/clients/{temp_client_id}/collection/health?days=7", headers=_auth(tok))
     assert health.status_code == 200, health.text
     assert "configured_engines" in health.json()

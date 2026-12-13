@@ -105,8 +105,12 @@ def _add_prompt(
 class TestScheduling:
     def test_cron_scheduling_is_idempotent_per_day(self, client: TestClient, m2_client: str) -> None:
         token = _token(client)
-        _add_prompt(client, token, m2_client, "M2 cron prompt one")
-        _add_prompt(client, token, m2_client, "M2 cron prompt two")
+        _add_prompt(
+            client, token, m2_client, "M2 cron prompt one", engines=["chatgpt", "gemini", "perplexity", "grok"]
+        )
+        _add_prompt(
+            client, token, m2_client, "M2 cron prompt two", engines=["chatgpt", "gemini", "perplexity", "grok"]
+        )
 
         queue = RecordingQueue()
         ctx: dict[str, Any] = {"redis": queue}
@@ -171,8 +175,12 @@ class TestScheduling:
 
     def test_daily_call_cap_is_enforced(self, client: TestClient, m2_client: str) -> None:
         token = _token(client)
-        _add_prompt(client, token, m2_client, "M2 capped prompt A")
-        _add_prompt(client, token, m2_client, "M2 capped prompt B")
+        _add_prompt(
+            client, token, m2_client, "M2 capped prompt A", engines=["chatgpt", "gemini", "perplexity", "grok"]
+        )
+        _add_prompt(
+            client, token, m2_client, "M2 capped prompt B", engines=["chatgpt", "gemini", "perplexity", "grok"]
+        )
 
         conn = _psycopg()
         cur = conn.cursor()

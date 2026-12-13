@@ -17,11 +17,13 @@ This document tracks every boundary between verified production capabilities, op
 ## 3. Publishing Targets & Local WordPress Sandbox
 
 - **Hosted Edge Feeds:** Real HTTP publishing, `<link rel="canonical">`, and JSON-LD `Article` schema verification are served directly via FastAPI `GET /feeds/{client_id}/{filename}` and verified with live HTTP checks (`publisher.py`).
-- **WordPress REST API Target:** A reproducible MySQL 8.0 + WordPress 6.7 Apache sandbox is defined in `docker-compose.yml` under `--profile wordpress` (`http://localhost:8081`). Booting it requires a running Docker Engine daemon and creating a WordPress Application Password (`Users -> Profile -> Application Passwords`).
+- **WordPress REST API Target:** A reproducible MySQL 8.0 + WordPress 6.7 Apache sandbox is defined in `docker-compose.yml` under `--profile wordpress` (`http://localhost:8081`). Booting it requires an active Docker Engine daemon with elevated service startup permissions (`com.docker.service`) and creating a WordPress Application Password (`Users -> Profile -> Application Passwords`). In environments where Docker Engine is offline, the full WordPress BasicAuth REST & post-publish verification contract is tested against an isolated localhost HTTP WordPress REST server (`test_feeds_proxy_and_wp_sandbox.py`).
+- **Reverse-Proxied Hosted Edge Feeds:** Production reverse-proxy configurations live in [infra/nginx/feeds-proxy.conf](infra/nginx/feeds-proxy.conf), [infra/cloudflare/feeds-proxy-worker.ts](infra/cloudflare/feeds-proxy-worker.ts), and [apps/feeds-edge/src/index.ts](apps/feeds-edge/src/index.ts) (including `feeds.clientdomain.com` CNAME fallback documented in [infra/README.md](infra/README.md)). Subdirectory `/feeds/*` + CNAME-host verification against the proxied URL is tested in `test_feeds_proxy_and_wp_sandbox.py`.
 - **External CMS adapters (`webflow`, `shopify`, `ghost`, `webhook`):** Webhook HTTP dispatch is live; Webflow/Shopify/Ghost remain secondary targets unless credentials are supplied.
 
-## 4. Gap Auto-Win Proof Window (PRD §1.7)
+## 4. Gap Auto-Win Proof Window & Mock Data Hygiene (PRD §1.7)
 
+- **No simulated runs on real websites:** Migration `0014_mock_hygiene_archive.sql` soft-archived prior simulated (`-mock`) rows from non-demo (`is_demo = false`) websites into `archived_mock_*` tables with structured receipts (`archived_mock_receipts`, `audit_log`) and recomputed `daily_metrics` strictly from real runs. Simulated collection is enforced in API, onboarding, scheduler, worker, and UI to run **only** on `is_demo = true` websites.
 - Publishing a claimed-cleared article linked to a prompt/gap immediately transitions the gap to `verified_published` (once live HTTP 200 canonical + JSON-LD checks succeed).
 - Closing a gap automatically to `won` (`services/api/app/gap_proof.py`) requires:
   1. Linked content item has `status = 'published'`,
@@ -30,12 +32,9 @@ This document tracks every boundary between verified production capabilities, op
   4. Brand appears (mentioned or cited) in `>= 50%` of runs for that `(prompt, engine)`,
   5. Across `>= 2` distinct UTC days on or after `published_at`.
 - Multi-day post-publish closure cannot complete in single-day real runs and is enforced in unit/integration tests using controlled multi-day fixtures.
+- **Real Parser Golden Set (`packages/evals/real_golden_set.json`):** The synthetic 40-fixture gate (`packages/evals/golden_set.json`, `source_type: "synthetic"`) remains at 100% agreement; exporting 30 real non-mock LLM answers via `scripts/export_real_evals.py` (`needs_human_review: true`) awaits funded OpenAI/Gemini/Perplexity/xAI credits.
 
-## 5. Remaining Frontend Lint Debt (`any` Types & Remediation Plan)
+## 5. Frontend Lint Status (`0` Errors Remaining)
 
-- Every TSX page and component authored or refactored across M1–M4 passes ESLint with `0` errors and `0` explicit `any` annotations (`npx eslint` verified).
-- **Remaining errors:** `apps/web/src/lib/api.ts` contains legacy endpoint helper signatures typed with `any` (verified `23` `@typescript-eslint/no-explicit-any` errors in legacy pre-M1 client methods).
-- **Remediation plan:**
-  1. Generate OpenAPI TypeScript interfaces (`openapi-typescript`) or add explicit Pydantic-aligned response interfaces in `apps/web/src/lib/types/` for legacy routes (`brand`, `research`, `outreach`, `reports`, `admin`).
-  2. Replace `any` casts in `apps/web/src/lib/api.ts` module-by-module and remove remaining unused-import warnings (`no-unused-vars`) in non-blocking cleanup PRs.
-  3. Enforce `eslint src/lib/api.ts` with `--max-warnings 0` in CI once legacy API types are migrated.
+- All `apps/web/src` TypeScript/TSX files—including `apps/web/src/lib/api.ts`—now pass ESLint with **`0` errors** (`npx eslint src` verified: `0 errors, 58 warnings`).
+- **Remaining non-blocking warnings (`58`):** Unused icon/type imports (`@typescript-eslint/no-unused-vars`), 3 `react-hooks/exhaustive-deps` hints, and 1 Next navigation warning (`api.ts:574`), cleanup tracked independently without blocking CI.

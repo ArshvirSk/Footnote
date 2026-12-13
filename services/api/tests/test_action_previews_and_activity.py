@@ -66,10 +66,17 @@ def test_preview_dry_run_endpoints_compute_real_counts_without_mutating(
             cur.execute("SELECT COUNT(*) FROM prompts WHERE client_id = %s", (cid,))
             assert cur.fetchone()[0] == 0
 
-        # 2. Auto-calibrate dry_run=true calculates 25 to create and 0 existing
-        cal_preview = client.post(
+        # 2. Auto-calibrate dry_run=true rejects simulated baseline on non-demo, succeeds without mock baseline
+        cal_blocked = client.post(
             f"/api/v1/clients/{cid}/onboarding/auto-calibrate?dry_run=true",
             json={"target_prompts": 25, "run_audit": True, "run_mock_baseline": True},
+            headers=headers,
+        )
+        assert cal_blocked.status_code == 400
+
+        cal_preview = client.post(
+            f"/api/v1/clients/{cid}/onboarding/auto-calibrate?dry_run=true",
+            json={"target_prompts": 25, "run_audit": True, "run_mock_baseline": False},
             headers=headers,
         )
         assert cal_preview.status_code == 200
@@ -77,10 +84,10 @@ def test_preview_dry_run_endpoints_compute_real_counts_without_mutating(
         assert cal_data["dry_run"] is True
         assert cal_data["counts"]["prompts_to_create"] == 25
         assert cal_data["counts"]["existing_prompts"] == 0
-        assert cal_data["counts"]["simulated_baseline_runs"] >= 25
+        assert cal_data["counts"]["simulated_baseline_runs"] == 0
         assert cal_data["publishes_externally"] is False
 
-        # 3. Actually import 2 prompts, then preview live vs mock collection
+        # 3. Actually import 2 prompts, then preview live vs mock collection (mock allowed only on is_demo=true)
         real_import = client.post(
             f"/api/v1/clients/{cid}/prompts/import-csv",
             json={"csv_text": csv_payload},
@@ -100,14 +107,27 @@ def test_preview_dry_run_endpoints_compute_real_counts_without_mutating(
         assert col_data["counts"]["runs_to_queue"] > 0
         assert col_data["estimated_api_calls"] == col_data["counts"]["runs_to_queue"]
 
-        col_mock = client.post(
+        col_mock_blocked = client.post(
             f"/api/v1/clients/{cid}/collection/run?dry_run=true",
             json={"mock": True},
             headers=headers,
         )
-        assert col_mock.status_code == 200
-        assert col_mock.json()["estimated_api_calls"] == 0
-        assert col_mock.json()["estimated_cost_usd"] == 0.0
+        assert col_mock_blocked.status_code == 400
+
+        with conn.cursor() as cur:
+            cur.execute("UPDATE clients SET is_demo = TRUE WHERE id = %s", (cid,))
+        try:
+            col_mock = client.post(
+                f"/api/v1/clients/{cid}/collection/run?dry_run=true",
+                json={"mock": True},
+                headers=headers,
+            )
+            assert col_mock.status_code == 200
+            assert col_mock.json()["estimated_api_calls"] == 0
+            assert col_mock.json()["estimated_cost_usd"] == 0.0
+        finally:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE clients SET is_demo = FALSE WHERE id = %s", (cid,))
 
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM answers WHERE client_id = %s", (cid,))

@@ -216,7 +216,7 @@ test.describe("Footnote M1-M4 Verified E2E Loops", () => {
 
     // ActionPreview must render cost estimate and live API mode before Confirm
     await expect(page.getByText("Cost (estimate)")).toBeVisible();
-    await expect(page.getByText(/live API/i)).toBeVisible();
+    await expect(page.getByText("live API", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: /Confirm & Run/i }).click();
     await expect(page.getByText(/Live Engine Collection Dispatched/i)).toBeVisible();
@@ -240,16 +240,20 @@ test.describe("Footnote M1-M4 Verified E2E Loops", () => {
     // Verify corrected gap CTA label (never "Fix now" on content gap)
     await expect(page.getByRole("button", { name: /Create brief for this gap$/i }).first()).toBeVisible();
 
-    // Verify dev-fix draft preview + execution for missing_description
-    const draftBtn = page.getByRole("button", { name: /Generate fix for client developer$/i }).first();
+    // Scope to the missing_description finding card (ties on impact with missing_json_ld)
+    const descCard = page
+      .locator(".rounded-xl")
+      .filter({ hasText: "missing description: Page has no meta description" })
+      .first();
+    const draftBtn = descCard.getByRole("button", { name: /Generate fix for client developer$/i });
     await expect(draftBtn).toBeVisible();
     await draftBtn.click();
     await expect(page.getByText("Cost (estimate)")).toBeVisible();
     await page.getByRole("button", { name: /Confirm & Run/i }).click();
-    await expect(page.getByRole("button", { name: /Download dev brief/i })).toBeVisible();
+    await expect(descCard.getByRole("button", { name: /Download dev brief/i })).toBeVisible();
 
     // Negative assertion: Ignore without reason is rejected in UI (disabled Save) & API (422)
-    await page.getByRole("button", { name: /Mark as ignored/i }).first().click();
+    await descCard.getByRole("button", { name: /Mark as ignored/i }).click();
     const saveStatusBtn = page.getByRole("button", { name: /Save status/i });
     await expect(saveStatusBtn).toBeDisabled();
     await page.getByRole("button", { name: /^Cancel$/i }).click();
@@ -262,19 +266,18 @@ test.describe("Footnote M1-M4 Verified E2E Loops", () => {
 
     // Fix live target HTML and verify ONLY this issue closes cleanly
     fixedSite = true;
-    const verifyFindingBtn = page.getByRole("button", { name: /Verify this fix$/i }).first();
+    const verifyFindingBtn = descCard.getByRole("button", { name: /Verify this fix$/i });
     await verifyFindingBtn.click();
     await expect(page.getByText("Cost (estimate)")).toBeVisible();
     await page.getByRole("button", { name: /Confirm & Run/i }).click();
     await expect(page.getByText(/Fix Verified/i)).toBeVisible();
 
-    // Negative assertion: Simulated (mock) collection runs NEVER close a gap
+    // Negative assertion: Simulated (mock) collection is rejected on real non-demo websites & never closes a gap
     const simResp = await request.post(`${API_BASE}/clients/${clientId}/collection/run`, {
       headers: { Authorization: `Bearer ${token}` },
       data: { engines: ["chatgpt"], k: 2, mock: true },
     });
-    expect(simResp.status()).toBe(202);
-    await page.waitForTimeout(1000);
+    expect(simResp.status()).toBe(400);
     const gapVerifyResp = await request.post(`${API_BASE}/clients/${clientId}/fix/issues/gap:${gapId}/verify`, {
       headers: { Authorization: `Bearer ${token}` },
     });

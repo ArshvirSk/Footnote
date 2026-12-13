@@ -108,23 +108,25 @@ docker compose --profile wordpress up -d
 2. In **Users → Profile → Application Passwords**, create an Application Password.
 3. In Footnote (**Website → Settings → Publishing Targets**), add a WordPress target with `endpoint = http://localhost:8081`, your WordPress username, and that Application Password.
 4. For local publishing without Docker, configure a **Static Edge Feeds** target (`custom_domain = http://127.0.0.1:8000`, `mount_path = /feeds`); FastAPI serves rendered HTML/canonical/JSON-LD files directly at `/feeds/{client_id}/{slug}.html`.
+5. For production reverse-proxying of `/feeds/*` (and `feeds.clientdomain.com` DNS/CNAME fallback), see [infra/README.md](infra/README.md), [infra/nginx/feeds-proxy.conf](infra/nginx/feeds-proxy.conf), and [infra/cloudflare/feeds-proxy-worker.ts](infra/cloudflare/feeds-proxy-worker.ts) (optional local Nginx compose profile: `docker compose --profile feeds-proxy up -d` on `http://localhost:8082`).
 
 ### Running Checks
 
 ```bash
-# Backend
-PYTHONPATH=. python -m ruff check .                # lint
-PYTHONPATH=. python -m mypy services packages      # typecheck (strict, via pyproject)
-PYTHONPATH=. pytest services -q                    # tests (need DATABASE_URL_SYNC reachable)
-PYTHONPATH=. python packages/evals/judge_eval.py   # golden-set gate (>= 30 cases, >= 95% agreement)
-PYTHONPATH=. python scripts/e2e_smoke.py           # non-demo 3-loop live API smoke (fails loudly on mock leakage)
+# Backend (pytest is isolated from local .env API keys via services/conftest.py)
+PYTHONPATH=. python -m ruff check .                                        # lint
+PYTHONPATH=. python -m mypy services packages                              # typecheck (strict, via pyproject)
+PYTHONPATH=. pytest services -q                                            # full suite (all tests .env-key independent)
+PYTHONPATH=. python packages/evals/judge_eval.py                           # synthetic golden-set gate (40 cases, >= 95%)
+PYTHONPATH=. python scripts/export_real_evals.py --client <id> --limit 30  # export 30 real answers (needs_human_review=true)
+PYTHONPATH=. python scripts/e2e_smoke.py                                   # non-demo 3-loop live API smoke (fails loudly on mock leakage)
 
 # Frontend (from apps/web)
-npm run lint
-npm test                                           # Vitest unit tests
+npm run lint                                                               # 0 errors repo-wide
+npm test                                                                   # Vitest unit tests
 npx tsc --noEmit
 npm run build
-npm run test:e2e                                   # Playwright E2E suite (requires API :8000 + Web :3000)
+npm run test:e2e                                                           # Playwright E2E suite (requires API :8000 + Web :3000)
 ```
 
 CI runs the same checks on push/PR (see [.github/workflows/ci.yml](.github/workflows/ci.yml)); the backend job provisions an ephemeral Postgres service container in GitHub Actions (this is CI infra, independent of local development).
