@@ -34,13 +34,13 @@ const VARIANT_CLASSES: Record<NonNullable<ActionButtonProps["variant"]>, string>
 
 const KIND_BADGE_CLASSES: Record<ActionKind, string> = {
   DO: "bg-sky-500/15 text-sky-700 border-sky-400/30",
-  DRAFT: "bg-violet-500/15 text-violet-700 border-violet-400/30",
+  DRAFT: "bg-slate-100 text-slate-700 border-slate-300",
   MARK: "bg-slate-500/15 text-slate-600 border-slate-400/30",
 };
 
 const KIND_BADGE_ON_PRIMARY: Record<ActionKind, string> = {
   DO: "bg-sky-400/20 text-sky-200 border-sky-300/30",
-  DRAFT: "bg-violet-400/20 text-violet-200 border-violet-300/30",
+  DRAFT: "bg-white/15 text-slate-100 border-white/25",
   MARK: "bg-white/15 text-slate-200 border-white/25",
 };
 

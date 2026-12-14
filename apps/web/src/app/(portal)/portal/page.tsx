@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, Clock, Eye, FileDown, FileText, Loader2, MessageSquare, Quote, Search, ShieldAlert, Sparkles } from "lucide-react";
+import { ArrowRight, BarChart3, CheckCircle2, Clock, Eye, FileDown, FileText, Loader2, MessageSquare, Quote, Search, ShieldAlert } from "lucide-react";
 import { PortalDashboard, portalApi, reportsApi, searchAnalyticsApi, getSelectedClientId, type SearchSummary } from "@/lib/api";
 import ActionButton from "@/components/ActionButton";
 import ActionReceipt, { type ReceiptData } from "@/components/ActionReceipt";
@@ -145,7 +145,7 @@ export default function PortalOverview() {
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-3">
             <span>Citation Share</span>
-            <Sparkles className="w-4 h-4 text-slate-400" />
+            <BarChart3 className="w-4 h-4 text-slate-400" />
           </div>
           <div className="text-4xl font-extrabold text-slate-900 tracking-tight">
             {dashboard.citation_share_pct}%
@@ -230,8 +230,8 @@ export default function PortalOverview() {
               </div>
               <span className="text-[11px] text-slate-400">Avg Pos #{searchSummary.average_position}</span>
             </div>
-            <div className="p-4 rounded-xl bg-purple-50/60 border border-purple-200/60">
-              <span className="text-[11px] font-semibold text-purple-700 uppercase tracking-wider">AI Referrals</span>
+            <div className="p-4 rounded-xl bg-sky-50/60 border border-sky-200/70">
+              <span className="text-[11px] font-semibold text-sky-800 uppercase tracking-wider">AI Referrals</span>
               {!searchSummary.ga4_connected && !searchSummary.is_synthetic ? (
                 <>
                   <div className="text-sm font-bold text-slate-600 mt-2">Not connected (optional)</div>
@@ -239,10 +239,10 @@ export default function PortalOverview() {
                 </>
               ) : (
                 <>
-                  <div className="text-2xl font-black text-purple-900 mt-1">
+                  <div className="text-2xl font-black text-sky-950 mt-1">
                     {searchSummary.total_ai_sessions.toLocaleString()}
                   </div>
-                  <span className="text-[11px] text-purple-600 font-medium">{searchSummary.ai_session_share_pct}% of total traffic</span>
+                  <span className="text-[11px] text-sky-700 font-medium">{searchSummary.ai_session_share_pct}% of total traffic</span>
                 </>
               )}
             </div>
@@ -291,7 +291,7 @@ export default function PortalOverview() {
 
         {dashboard.recent_mentions.length === 0 ? (
           <div className="p-10 text-center border border-dashed border-slate-200 rounded-xl">
-            <Sparkles className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+            <Quote className="w-8 h-8 text-slate-300 mx-auto mb-2" />
             <h4 className="text-sm font-semibold text-slate-700">No Mentions Recorded Yet</h4>
             <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1">
               As regular collection batches run for {dashboard.client_name}, engine citations and quotes will automatically appear here.

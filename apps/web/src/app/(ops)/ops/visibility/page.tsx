@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { HelpCircle } from "lucide-react";
+import SectionJumpNav from "@/components/SectionJumpNav";
 import PromptsSection from "@/components/sections/PromptsSection";
 import TrackingSection from "@/components/sections/TrackingSection";
 import GapsSection from "@/components/sections/GapsSection";
@@ -23,17 +24,16 @@ export default function VisibilityPage() {
         </div>
       </div>
 
-      <nav aria-label="Visibility sections" className="sticky top-14 z-10 bg-slate-50/95 backdrop-blur-xs py-2 border-y border-slate-200 flex flex-wrap gap-3 text-xs font-medium text-slate-600">
-        <a href="#prompts" className="hover:text-slate-900">Prompts &amp; Research</a>
-        <span className="text-slate-300">|</span>
-        <a href="#runs" className="hover:text-slate-900">Collection Runs</a>
-        <span className="text-slate-300">|</span>
-        <a href="#citations" className="hover:text-slate-900">Citations</a>
-        <span className="text-slate-300">|</span>
-        <a href="#competitors" className="hover:text-slate-900">Competitors</a>
-        <span className="text-slate-300">|</span>
-        <a href="#gaps" className="hover:text-slate-900">Gaps &amp; Slips</a>
-      </nav>
+      <SectionJumpNav
+        ariaLabel="Visibility sections"
+        items={[
+          { href: "#prompts", label: "Prompts & Research" },
+          { href: "#runs", label: "Collection Runs" },
+          { href: "#citations", label: "Citations" },
+          { href: "#competitors", label: "Competitors" },
+          { href: "#gaps", label: "Gaps & Slips" },
+        ]}
+      />
 
       <PromptsSection />
       <div className="pt-6 border-t border-slate-200">

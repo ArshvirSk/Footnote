@@ -16,7 +16,6 @@ import {
   PenTool,
   Plus,
   RefreshCw,
-  Sparkles,
   X,
   Zap,
 } from "lucide-react";
@@ -300,7 +299,7 @@ export default function PipelinePage() {
                 variant="soft"
                 size="xs"
                 busy={scanningDecay}
-                icon={<Sparkles className="w-3.5 h-3.5" />}
+                icon={<RefreshCw className="w-3.5 h-3.5" />}
                 whatThisDoes="Checks published articles for mention/citation drops and creates pending refresh proposals."
                 onPreview={() => refreshApi.previewScan(clientId)}
                 onRun={handleScanDecay}
@@ -309,7 +308,7 @@ export default function PipelinePage() {
               {proposals.length > 0 && (
                 <button
                   onClick={() => setShowProposals(true)}
-                  className="inline-flex items-center px-3 py-1.5 bg-amber-500 text-white rounded-lg text-xs font-semibold hover:bg-amber-600 transition shadow-2xs animate-pulse"
+                  className="inline-flex items-center px-3 py-1.5 bg-amber-500 text-white rounded-lg text-xs font-semibold hover:bg-amber-600 transition shadow-2xs"
                 >
                   <Zap className="w-3.5 h-3.5 mr-1" />
                   Refresh Proposals ({proposals.length})
@@ -604,7 +603,7 @@ export default function PipelinePage() {
                   ? "bg-amber-100 text-amber-800"
                   : card.type === "Brief"
                   ? "bg-blue-100 text-blue-800"
-                  : "bg-purple-100 text-purple-800"
+                  : "bg-slate-100 text-slate-800"
               }`}
             >
               {card.type}
@@ -653,7 +652,7 @@ export default function PipelinePage() {
               size="xs"
               busy={isBriefing}
               className="w-full"
-              icon={<Sparkles className="w-3.5 h-3.5" />}
+              icon={<FileText className="w-3.5 h-3.5" />}
               whatThisDoes="Drafts an outline & brief from this visibility gap and submits it for human approval."
               onPreview={clientId ? () => contentApi.previewGenerateBrief(clientId, card.gap_id!) : undefined}
               onRun={() => handleGenerateBrief(card.gap_id!)}

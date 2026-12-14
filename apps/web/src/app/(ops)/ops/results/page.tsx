@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { HelpCircle } from "lucide-react";
+import SectionJumpNav from "@/components/SectionJumpNav";
 import AnalyticsSection from "@/components/sections/AnalyticsSection";
 import MemosSection from "@/components/sections/MemosSection";
 
@@ -22,15 +23,15 @@ export default function ResultsPage() {
         </div>
       </div>
 
-      <nav aria-label="Results sections" className="sticky top-14 z-10 bg-slate-50/95 backdrop-blur-xs py-2 border-y border-slate-200 flex flex-wrap gap-3 text-xs font-medium text-slate-600">
-        <a href="#overview" className="hover:text-slate-900">KPIs &amp; Trends</a>
-        <span className="text-slate-300">|</span>
-        <a href="#won-gaps" className="hover:text-slate-900">Won Gaps Proof</a>
-        <span className="text-slate-300">|</span>
-        <a href="#search" className="hover:text-slate-900">Search &amp; AI Referrals</a>
-        <span className="text-slate-300">|</span>
-        <a href="#memos" className="hover:text-slate-900">Executive Memos</a>
-      </nav>
+      <SectionJumpNav
+        ariaLabel="Results sections"
+        items={[
+          { href: "#overview", label: "KPIs & Trends" },
+          { href: "#won-gaps", label: "Won Gaps Proof" },
+          { href: "#search", label: "Search & AI Referrals" },
+          { href: "#memos", label: "Executive Memos" },
+        ]}
+      />
 
       <AnalyticsSection />
       <div className="pt-6 border-t border-slate-200">

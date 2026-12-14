@@ -11,7 +11,7 @@ import {
   Circle,
   ExternalLink,
   HelpCircle,
-  Sparkles,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   integrationsApi,
@@ -267,7 +267,7 @@ export default function WebsiteSetupStepperPage() {
           variant="primary"
           size="sm"
           busy={calibrating}
-          icon={<Sparkles className="w-4 h-4" />}
+          icon={<SlidersHorizontal className="w-4 h-4" />}
           whatThisDoes="Runs missing setup steps in one guided flow (profile, personas, 25 prompts, site audit, optional simulated baseline)."
           optionToggle={
             client.is_demo

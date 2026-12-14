@@ -28,7 +28,7 @@ function kindBadge(kind: ActionKind): string {
     case "DO":
       return "bg-sky-100 text-sky-800 border-sky-200";
     case "DRAFT":
-      return "bg-violet-100 text-violet-800 border-violet-200";
+      return "bg-slate-100 text-slate-800 border-slate-300";
     case "MARK":
       return "bg-slate-100 text-slate-700 border-slate-200";
   }

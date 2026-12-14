@@ -11,7 +11,7 @@ import {
   Globe,
   HelpCircle,
   Play,
-  Sparkles,
+  SlidersHorizontal,
   Trophy,
   Wrench,
 } from "lucide-react";
@@ -346,7 +346,7 @@ export default function TodayPage() {
               kind="DO"
               variant="primary"
               busy={busyAction}
-              icon={<Sparkles className="w-4 h-4" />}
+              icon={<SlidersHorizontal className="w-4 h-4" />}
               whatThisDoes="Seeds missing brand profile, personas, buyer prompts, and runs a live site audit (optional simulated runs)."
               optionToggle={{
                 label: "Use simulated demo runs (no live LLM API cost)",

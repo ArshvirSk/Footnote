@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Command, Compass, Search, Sparkles, X } from "lucide-react";
+import { ArrowRight, Command, Compass, Search, X, Zap } from "lucide-react";
 
 export interface PaletteEntry {
   id: string;
@@ -164,7 +164,7 @@ export default function CommandPalette() {
                         >
                           <div className="flex items-start gap-2.5 min-w-0">
                             {group === "Actions" ? (
-                              <Sparkles className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                              <Zap className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
                             ) : (
                               <Compass className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                             )}

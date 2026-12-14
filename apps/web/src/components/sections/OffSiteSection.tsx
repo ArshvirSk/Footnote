@@ -8,7 +8,7 @@ import {
   CheckCircle2,
   Lock,
   Unlock,
-  Sparkles,
+  PenTool,
   ExternalLink,
   Plus,
   Search,
@@ -522,7 +522,7 @@ export default function OffSitePage() {
                       variant="soft"
                       size="xs"
                       busy={draftingTaskId === task.id}
-                      icon={<Sparkles className="w-3.5 h-3.5 text-blue-600" />}
+                      icon={<PenTool className="w-3.5 h-3.5 text-sky-600" />}
                       whatThisDoes="Generates a value-first community reply draft grounded in Brand Profile proof points. Never posts automatically."
                       onPreview={clientId ? () => thirdPartyApi.previewDraftResponse(clientId, task.id) : undefined}
                       onRun={() => handleDraftResponse(task)}
@@ -607,7 +607,7 @@ export default function OffSitePage() {
           {/* Targets Table */}
           {loading ? (
             <div className="p-12 text-center text-slate-400 text-sm">
-              <RefreshCw className="w-6 h-6 animate-spin mx-auto text-purple-600 mb-2" />
+              <RefreshCw className="w-6 h-6 animate-spin mx-auto text-sky-600 mb-2" />
               Loading citation opportunities…
             </div>
           ) : targets.length === 0 ? (
@@ -619,7 +619,7 @@ export default function OffSitePage() {
               </p>
               <button
                 onClick={handleDiscoverTargets}
-                className="mt-4 px-4 py-2 bg-purple-600 text-white text-xs font-medium rounded-lg hover:bg-purple-700 transition"
+                className="mt-4 px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800 transition"
               >
                 Discover Targets Now
               </button>
@@ -641,7 +641,7 @@ export default function OffSitePage() {
                     <tr key={target.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="px-6 py-4">
                         <div className="font-semibold text-slate-900 flex items-center gap-2">
-                          <Globe className="w-4 h-4 text-purple-600" />
+                          <Globe className="w-4 h-4 text-sky-600" />
                           <span>{target.domain_name || "Unknown Domain"}</span>
                         </div>
                         {target.rationale && (
@@ -651,7 +651,7 @@ export default function OffSitePage() {
                         )}
                       </td>
                       <td className="px-6 py-4">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200">
                           {target.citation_frequency ?? 1} AI citations
                         </span>
                       </td>
@@ -686,7 +686,7 @@ export default function OffSitePage() {
                           variant="soft"
                           size="xs"
                           busy={draftingTargetId === target.id}
-                          icon={<Sparkles className="w-3 h-3" />}
+                          icon={<PenTool className="w-3 h-3" />}
                           whatThisDoes="Generates a pitch draft queued for human approval. Does not send email."
                           onPreview={clientId ? () => outreachApi.previewDraftPitch(clientId, target.id, pitchType) : undefined}
                           onRun={() => handleDraftPitch(target.id)}
@@ -814,7 +814,7 @@ export default function OffSitePage() {
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-semibold text-slate-700 uppercase flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                      <PenTool className="w-3.5 h-3.5 text-sky-600" />
                       <span>AI Grounded Value-First Draft</span>
                     </label>
                     <button
@@ -877,9 +877,9 @@ export default function OffSitePage() {
           <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <Globe className="w-5 h-5 text-purple-600" />
+                <Globe className="w-5 h-5 text-sky-600" />
                 <h3 className="font-semibold text-slate-900">{selectedTarget.domain_name || "Target Domain"}</h3>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 font-medium">
+                <span className="text-xs px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 font-medium">
                   {selectedTarget.citation_frequency} AI Citations
                 </span>
               </div>
@@ -905,9 +905,9 @@ export default function OffSitePage() {
               <button
                 onClick={() => handleDraftPitch(selectedTarget.id)}
                 disabled={draftingTargetId === selectedTarget.id}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-medium transition disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-medium transition disabled:opacity-50"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <PenTool className="w-3.5 h-3.5" />
                 <span>{draftingTargetId === selectedTarget.id ? "Synthesizing Pitch…" : "Generate Pitch Draft"}</span>
               </button>
             </div>

@@ -544,7 +544,7 @@ export default function PromptDetailPage() {
               setShowCompare((v) => !v);
             }}
             className={`px-2.5 py-1 rounded text-xs border transition ${
-              showCompare ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+              showCompare ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
             }`}
           >
             {showCompare ? "Hide Compare" : "Compare Runs"}
@@ -556,9 +556,9 @@ export default function PromptDetailPage() {
         const left = answers.find((a) => a.id === leftRunId) ?? answers[0];
         const right = answers.find((a) => a.id === rightRunId) ?? answers[1];
         return (
-          <div className="bg-white border border-indigo-200 rounded-xl shadow-sm p-4 space-y-3">
+          <div className="bg-white border border-sky-200 rounded-xl shadow-sm p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+              <div className="text-xs font-semibold uppercase tracking-wide text-sky-700">
                 Side-by-Side Answer &amp; Citation Diff
               </div>
               <div className="flex flex-wrap gap-2 text-xs">

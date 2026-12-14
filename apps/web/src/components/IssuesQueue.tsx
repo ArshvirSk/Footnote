@@ -486,13 +486,13 @@ export default function IssuesQueue({ clientId, highlightKey, onLoaded }: Issues
 
                 {/* Developer fix snippet & download */}
                 {snippet && (
-                  <div className="border border-violet-200 bg-violet-50/40 rounded-xl p-4 space-y-2.5">
+                  <div className="border border-slate-200 bg-slate-50/80 rounded-xl p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="text-xs font-semibold text-violet-900">
+                        <span className="text-xs font-semibold text-slate-900">
                           Client Developer Fix ({snippet.rule})
                         </span>
-                        <p className="text-xs text-violet-800">{snippet.instructions}</p>
+                        <p className="text-xs text-slate-600">{snippet.instructions}</p>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -506,7 +506,7 @@ export default function IssuesQueue({ clientId, highlightKey, onLoaded }: Issues
                               setError("Clipboard permission blocked — select the snippet and copy manually.");
                             }
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-violet-200 text-xs font-medium text-violet-900 hover:bg-violet-50"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
                         >
                           {copiedKey === issue.issue_key ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                           {copiedKey === issue.issue_key ? "Copied" : "Copy"}
@@ -514,7 +514,7 @@ export default function IssuesQueue({ clientId, highlightKey, onLoaded }: Issues
                         <button
                           type="button"
                           onClick={() => downloadBrief(snippet)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-900 text-white text-xs font-medium hover:bg-violet-800"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
                         >
                           <Download className="w-3.5 h-3.5" />
                           Download dev brief

@@ -11,7 +11,6 @@ import {
   RefreshCw,
   ExternalLink,
   ShieldCheck,
-  Sparkles,
   Award,
   AlertCircle,
   Cpu,
@@ -328,7 +327,7 @@ export default function AnalyticsPage() {
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-              <ArrowUpRight className="w-4 h-4 mr-1.5 text-indigo-600" /> AI Mentions Gained
+              <ArrowUpRight className="w-4 h-4 mr-1.5 text-sky-600" /> AI Mentions Gained
             </div>
             <div className="text-3xl font-bold text-slate-900">
               {overview?.ai_mentions ?? 0}
@@ -336,7 +335,7 @@ export default function AnalyticsPage() {
           </div>
           <div className="text-xs text-slate-500 mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
             <span>Last {days} days total</span>
-            <span className="text-indigo-600 font-medium">All engines</span>
+            <span className="text-sky-700 font-medium">All engines</span>
           </div>
         </div>
 
@@ -344,7 +343,7 @@ export default function AnalyticsPage() {
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-              <ShieldCheck className="w-4 h-4 mr-1.5 text-purple-600" /> Citation Share
+              <ShieldCheck className="w-4 h-4 mr-1.5 text-sky-600" /> Citation Share
             </div>
             <div className="text-3xl font-bold text-slate-900">
               {(overview?.citation_share_pct ?? 0).toFixed(1)}%
@@ -447,7 +446,7 @@ export default function AnalyticsPage() {
               </ResponsiveContainer>
             ) : (
               <div className="h-full flex flex-col items-center justify-center text-slate-400 text-sm">
-                <Sparkles className="w-8 h-8 text-slate-300 mb-2" />
+                <TrendingUp className="w-8 h-8 text-slate-300 mb-2" />
                 <p>Telemetry collection active. Daily trends will populate here.</p>
               </div>
             )}
@@ -766,8 +765,8 @@ export default function AnalyticsPage() {
                 <span className="text-[11px] text-blue-600 font-medium">GSC · {searchSummary?.days || days}d</span>
               </div>
 
-              <div className="p-4 rounded-xl bg-purple-50/50 border border-purple-200/60">
-                <span className="text-[11px] font-semibold text-purple-700 uppercase tracking-wider">AI Referrals</span>
+              <div className="p-4 rounded-xl bg-sky-50/60 border border-sky-200/70">
+                <span className="text-[11px] font-semibold text-sky-800 uppercase tracking-wider">AI Referrals</span>
                 {searchSummary && !searchSummary.ga4_connected && !searchSummary.is_synthetic ? (
                   <>
                     <div className="text-sm font-bold text-slate-600 mt-2">Not connected (optional)</div>
@@ -775,10 +774,10 @@ export default function AnalyticsPage() {
                   </>
                 ) : (
                   <>
-                    <div className="text-2xl font-black text-purple-900 mt-1">
+                    <div className="text-2xl font-black text-sky-950 mt-1">
                       {searchSummary ? searchSummary.total_ai_sessions.toLocaleString() : "—"}
                     </div>
-                    <span className="text-[11px] text-purple-600 font-medium">
+                    <span className="text-[11px] text-sky-700 font-medium">
                       GA4 ({searchSummary ? `${searchSummary.ai_session_share_pct}%` : "—"}) · {searchSummary?.days || days}d
                     </span>
                   </>
@@ -896,7 +895,7 @@ export default function AnalyticsPage() {
               <div className="border border-slate-200/70 rounded-xl p-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <Share2 className="w-4 h-4 text-purple-600" />
+                    <Share2 className="w-4 h-4 text-sky-600" />
                     AI Referral Sessions by Source (GA4 · {searchSummary?.days || days}d)
                   </h4>
                   <button
@@ -999,7 +998,7 @@ export default function AnalyticsPage() {
                           <XAxis dataKey="source" stroke="#94a3b8" fontSize={10} />
                           <YAxis stroke="#94a3b8" fontSize={10} />
                           <Tooltip />
-                          <Bar dataKey="sessions" name="AI Sessions" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="sessions" name="AI Sessions" fill="#0284c7" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
@@ -1011,7 +1010,7 @@ export default function AnalyticsPage() {
                         </div>
                         <div className="flex items-center gap-4">
                           <span className="text-slate-600 font-medium">{ref.sessions} sessions</span>
-                          <span className="px-2 py-0.5 rounded-full font-bold bg-purple-100 text-purple-800">
+                          <span className="px-2 py-0.5 rounded-full font-bold bg-sky-100 text-sky-800">
                             {ref.share_of_ai_pct}%
                           </span>
                         </div>

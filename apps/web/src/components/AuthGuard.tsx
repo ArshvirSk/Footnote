@@ -61,7 +61,7 @@ export default function AuthGuard({ children, allowedRoles }: AuthGuardProps) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-slate-500">
         <div className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl px-5 py-3.5 shadow-sm">
-          <ShieldCheck className="w-4 h-4 text-indigo-600 animate-pulse" />
+          <ShieldCheck className="w-4 h-4 text-sky-600 animate-pulse" />
           <span className="text-sm font-medium text-slate-700">Verifying workspace session…</span>
         </div>
       </div>

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   FileText,
-  Sparkles,
   CheckCircle2,
   AlertCircle,
   Calendar,
@@ -321,7 +320,7 @@ export default function MemosPage() {
           variant="primary"
           size="sm"
           busy={generating}
-          icon={<Sparkles className="w-4 h-4" />}
+          icon={<FileText className="w-4 h-4" />}
           whatThisDoes="Synthesizes a 30-day draft memo for review before publishing to the Client Portal."
           onPreview={clientId ? () => memosApi.previewGenerateMemo(clientId, 30) : undefined}
           onRun={handleGenerateMemo}
@@ -502,7 +501,7 @@ export default function MemosPage() {
                     </div>
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                       <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Brand Citations</div>
-                      <div className="text-lg font-bold text-indigo-600 mt-0.5">
+                      <div className="text-lg font-bold text-sky-700 mt-0.5">
                         {Number(metrics.brand_citations ?? 0)}
                       </div>
                     </div>

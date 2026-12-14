@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Shield,
   ShieldAlert,
-  Sparkles,
   Target,
   Zap,
 } from "lucide-react";

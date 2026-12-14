@@ -21,6 +21,7 @@ import {
 import ActionButton from "../../../../components/ActionButton";
 import ActionReceipt, { buildAuditReceipt, makeReceiptId, type ReceiptData } from "../../../../components/ActionReceipt";
 import IssuesQueue from "../../../../components/IssuesQueue";
+import SectionJumpNav from "../../../../components/SectionJumpNav";
 
 function scoreColor(score: number | null): string {
   if (score === null) return "text-slate-400";
@@ -237,15 +238,15 @@ export default function FixPage() {
       </div>
 
       {/* Section Jump Bar (flat page, zero nested tabs) */}
-      <nav aria-label="Fix page sections" className="sticky top-14 z-10 bg-slate-50/95 backdrop-blur-xs py-2 border-y border-slate-200 flex flex-wrap gap-3 text-xs font-medium text-slate-600">
-        <a href="#issues" className="hover:text-slate-900">Prioritized Issues</a>
-        <span className="text-slate-300">|</span>
-        <a href="#crawl" className="hover:text-slate-900">Site Crawl &amp; Speed</a>
-        <span className="text-slate-300">|</span>
-        <a href="#edge" className="hover:text-slate-900">AI Crawlers &amp; llms.txt</a>
-        <span className="text-slate-300">|</span>
-        <a href="#history" className="hover:text-slate-900">Audit History &amp; Pages</a>
-      </nav>
+      <SectionJumpNav
+        ariaLabel="Fix page sections"
+        items={[
+          { href: "#issues", label: "Prioritized Issues" },
+          { href: "#crawl", label: "Site Crawl & Speed" },
+          { href: "#edge", label: "AI Crawlers & llms.txt" },
+          { href: "#history", label: "Audit History & Pages" },
+        ]}
+      />
 
       {error && (
         <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-4 py-3">{error}</div>

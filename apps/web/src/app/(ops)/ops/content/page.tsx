@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { HelpCircle } from "lucide-react";
+import SectionJumpNav from "@/components/SectionJumpNav";
 import PipelineSection from "@/components/sections/PipelineSection";
 import OffSiteSection from "@/components/sections/OffSiteSection";
 
@@ -22,17 +23,16 @@ export default function ContentPage() {
         </div>
       </div>
 
-      <nav aria-label="Content sections" className="sticky top-14 z-10 bg-slate-50/95 backdrop-blur-xs py-2 border-y border-slate-200 flex flex-wrap gap-3 text-xs font-medium text-slate-600">
-        <a href="#pipeline" className="hover:text-slate-900">Pipeline</a>
-        <span className="text-slate-300">|</span>
-        <a href="#approvals" className="hover:text-slate-900">Approvals</a>
-        <span className="text-slate-300">|</span>
-        <a href="#decay" className="hover:text-slate-900">Published &amp; Decay</a>
-        <span className="text-slate-300">|</span>
-        <a href="#offsite" className="hover:text-slate-900">Off-Site Threads</a>
-        <span className="text-slate-300">|</span>
-        <a href="#outreach" className="hover:text-slate-900">PR Outreach</a>
-      </nav>
+      <SectionJumpNav
+        ariaLabel="Content sections"
+        items={[
+          { href: "#pipeline", label: "Pipeline" },
+          { href: "#approvals", label: "Approvals" },
+          { href: "#decay", label: "Published & Decay" },
+          { href: "#offsite", label: "Off-Site Threads" },
+          { href: "#outreach", label: "PR Outreach" },
+        ]}
+      />
 
       <PipelineSection />
       <div className="pt-6 border-t border-slate-200">

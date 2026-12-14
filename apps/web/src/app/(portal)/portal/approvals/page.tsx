@@ -223,7 +223,7 @@ export default function ClientApprovalsPage() {
                         ? "bg-blue-50 text-blue-600"
                         : item.subject_type === "memo"
                         ? "bg-emerald-50 text-emerald-600"
-                        : "bg-purple-50 text-purple-600"
+                        : "bg-sky-50 text-sky-700"
                     }`}
                   >
                     <FileText className="w-5 h-5" />

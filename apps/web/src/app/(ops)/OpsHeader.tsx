@@ -95,7 +95,7 @@ export default function OpsHeader() {
         </select>
 
         {current?.is_demo && (
-          <span className="px-2 py-0.5 bg-violet-50 text-violet-700 border border-violet-200 rounded-full text-[11px] font-medium whitespace-nowrap hidden sm:inline-flex">
+          <span className="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-full text-[11px] font-medium whitespace-nowrap hidden sm:inline-flex">
             Demo data
           </span>
         )}
