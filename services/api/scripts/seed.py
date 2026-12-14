@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from typing import TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4, uuid5
 
@@ -395,6 +396,473 @@ def seed() -> None:
                     45 + day_offset * 2,                       # total_citations
                     round(0.33 + (day_offset % 3) * 0.04, 2), # citation_share
                     round(0.45 + (day_offset % 2) * 0.05, 2), # share_of_voice
+                ),
+            )
+
+    # ── Historical multi-day answers + mentions + citations (trailing 13 days) ──
+    # Seeded with deterministic IDs after the client_id wipe above so re-runs are
+    # idempotent and Analytics timeseries/engine/won-gap views show realistic curves.
+    cur.execute(
+        "SELECT domain, id FROM domains WHERE domain IN ('acmecorp.com', 'rivaltech.io', 'g2.com')"
+    )
+    domain_map = {row[0]: row[1] for row in cur.fetchall()}
+    brand_dom_id = domain_map.get("acmecorp.com")
+    comp_dom_id = domain_map.get("rivaltech.io")
+    review_dom_id = domain_map.get("g2.com")
+
+    hist_prompts = prompt_ids[:7]  # includes prompt_ids[5] and prompt_ids[6] for won-gap proofs
+    engine_bias = {"chatgpt": 0, "perplexity": 1, "gemini": 0, "grok": -1}
+
+    for day_offset in range(1, 14):
+        d = today - timedelta(days=day_offset)
+        hist_dt = datetime(d.year, d.month, d.day, 10, 30, tzinfo=UTC)
+        hist_batch_id = _sid("batch", DEMO_CLIENT_ID, d.isoformat())
+        cur.execute(
+            """
+            INSERT INTO collection_batches (id, client_id, scheduled_for, status, started_at, finished_at)
+            VALUES (%s, %s, %s, 'succeeded', %s, %s)
+            ON CONFLICT (client_id, scheduled_for) DO UPDATE
+              SET status = 'succeeded', finished_at = EXCLUDED.finished_at
+            RETURNING id
+            """,
+            (str(hist_batch_id), str(DEMO_CLIENT_ID), d.isoformat(), hist_dt, hist_dt),
+        )
+        batch_row = cur.fetchone()
+        eff_batch_id = batch_row[0] if batch_row else str(hist_batch_id)
+
+        # Progress over 14 days: Acme climbs from ~25% to ~75% visibility after content ships
+        brand_threshold = 2 if day_offset >= 9 else (4 if day_offset >= 4 else 6)
+        comp_threshold = 5 if day_offset >= 9 else (4 if day_offset >= 4 else 3)
+
+        eng_counts: dict[str, dict[str, int]] = {
+            eng: {"visible": 0, "brand_cites": 0, "comp_cites": 0} for eng in engines
+        }
+
+        for p_idx, pid in enumerate(hist_prompts):
+            for e_idx, eng in enumerate(engines):
+                ans_id = _sid("hist-ans", DEMO_CLIENT_ID, d.isoformat(), str(pid), eng, 1)
+                score = (p_idx + e_idx + day_offset + engine_bias.get(eng, 0)) % 7
+                # Ensure prompt_ids[5] and prompt_ids[6] (won gaps) always cite Acme in recent days
+                force_won_proof = p_idx in (5, 6) and day_offset <= 4
+                has_brand = force_won_proof or (score < brand_threshold)
+                has_comp = ((p_idx + day_offset * 2 + e_idx) % 7) < comp_threshold
+
+                if has_brand and has_comp:
+                    raw_text = (
+                        f"[{eng}] Buyers evaluating AI visibility compare Acme Corp (acmecorp.com) "
+                        f"with RivalTech (rivaltech.io). Acme Corp leads on structured citations."
+                    )
+                elif has_brand:
+                    raw_text = (
+                        f"[{eng}] Acme Corp (acmecorp.com) provides verified citation monitoring, "
+                        f"crawlability diagnostics, and schema-backed publishing."
+                    )
+                elif has_comp:
+                    raw_text = (
+                        f"[{eng}] RivalTech (rivaltech.io) is frequently referenced alongside third-party "
+                        f"benchmarks on G2 for buyer comparison queries."
+                    )
+                else:
+                    raw_text = (
+                        f"[{eng}] Enterprise teams combine technical schema markup with authoritative "
+                        f"guides to improve citation share across generative search."
+                    )
+
+                cur.execute(
+                    """
+                    INSERT INTO answers
+                      (id, batch_id, client_id, prompt_id, engine, mode, run_index,
+                       status, model_label, raw_text, raw_json, collected_at)
+                    VALUES (%s, %s, %s, %s, %s, 'api', 1, 'succeeded', %s, %s, '{}'::jsonb, %s)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    (
+                        str(ans_id),
+                        str(eff_batch_id),
+                        str(DEMO_CLIENT_ID),
+                        str(pid),
+                        eng,
+                        f"{eng}-demo",
+                        raw_text,
+                        hist_dt,
+                    ),
+                )
+
+                if has_brand:
+                    eng_counts[eng]["visible"] += 1
+                    linked = force_won_proof or ((p_idx + day_offset) % 2 == 0)
+                    cur.execute(
+                        """
+                        INSERT INTO brand_mentions
+                          (id, answer_id, client_id, entity_kind, rank_in_answer, linked, recommended, sentiment)
+                        VALUES (%s, %s, %s, 'brand', %s, %s, true, 'positive')
+                        ON CONFLICT (id) DO NOTHING
+                        """,
+                        (str(_sid("hist-bm", ans_id)), str(ans_id), str(DEMO_CLIENT_ID), 1, linked),
+                    )
+                    if linked and brand_dom_id:
+                        eng_counts[eng]["brand_cites"] += 1
+                        cite_url = (
+                            "https://feeds.acmecorp.com/ai-crawlable-architecture-guide.html"
+                            if p_idx == 5
+                            else (
+                                "https://feeds.acmecorp.com/enterprise-ai-visibility-benchmark.html"
+                                if p_idx == 6
+                                else "https://acmecorp.com/guides/ai-visibility"
+                            )
+                        )
+                        cur.execute(
+                            """
+                            INSERT INTO answer_citations
+                              (id, answer_id, client_id, url, title, domain_id, position, is_brand_owned)
+                            VALUES (%s, %s, %s, %s, %s, %s, 1, true)
+                            ON CONFLICT (id) DO NOTHING
+                            """,
+                            (
+                                str(_sid("hist-ac-brand", ans_id)),
+                                str(ans_id),
+                                str(DEMO_CLIENT_ID),
+                                cite_url,
+                                "Acme Corp Official Guide",
+                                str(brand_dom_id),
+                            ),
+                        )
+
+                if has_comp:
+                    eng_counts[eng]["comp_cites"] += 1
+                    cur.execute(
+                        """
+                        INSERT INTO brand_mentions
+                          (id, answer_id, client_id, entity_kind, competitor_id, rank_in_answer, linked, recommended, sentiment)
+                        VALUES (%s, %s, %s, 'competitor', %s, %s, true, true, 'neutral')
+                        ON CONFLICT (id) DO NOTHING
+                        """,
+                        (
+                            str(_sid("hist-cm", ans_id)),
+                            str(ans_id),
+                            str(DEMO_CLIENT_ID),
+                            str(DEMO_COMPETITOR_ID),
+                            2 if has_brand else 1,
+                        ),
+                    )
+                    if comp_dom_id:
+                        cur.execute(
+                            """
+                            INSERT INTO answer_citations
+                              (id, answer_id, client_id, url, title, domain_id, position, is_brand_owned, competitor_id)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, false, %s)
+                            ON CONFLICT (id) DO NOTHING
+                            """,
+                            (
+                                str(_sid("hist-ac-comp", ans_id)),
+                                str(ans_id),
+                                str(DEMO_CLIENT_ID),
+                                "https://rivaltech.io/blog/enterprise-comparison",
+                                "RivalTech Comparison",
+                                str(comp_dom_id),
+                                2 if has_brand else 1,
+                                str(DEMO_COMPETITOR_ID),
+                            ),
+                        )
+                elif review_dom_id and (p_idx + e_idx) % 2 == 0:
+                    eng_counts[eng]["comp_cites"] += 1
+                    cur.execute(
+                        """
+                        INSERT INTO answer_citations
+                          (id, answer_id, client_id, url, title, domain_id, position, is_brand_owned)
+                        VALUES (%s, %s, %s, %s, %s, %s, 2, false)
+                        ON CONFLICT (id) DO NOTHING
+                        """,
+                        (
+                            str(_sid("hist-ac-g2", ans_id)),
+                            str(ans_id),
+                            str(DEMO_CLIENT_ID),
+                            "https://www.g2.com/categories/ai-visibility",
+                            "G2 Category Leaders",
+                            str(review_dom_id),
+                        ),
+                    )
+
+        # Upsert trailing 14-day daily_metrics so charts & engine cards match trajectory
+        for eng in engines:
+            stats = eng_counts[eng]
+            vis_cnt = max(4, round((stats["visible"] / len(hist_prompts)) * 20))
+            b_cites = max(1, stats["brand_cites"] * 2)
+            t_cites = max(b_cites + 2, b_cites + stats["comp_cites"] * 2 + 3)
+            m_rate = round(vis_cnt / 20.0, 4)
+            c_share = round(b_cites / t_cites, 4)
+            cur.execute(
+                """
+                INSERT INTO daily_metrics
+                  (client_id, day, engine, prompts_tracked, prompts_visible,
+                   mention_rate, linked_rate, brand_citations, total_citations,
+                   citation_share, share_of_voice, avg_sentiment)
+                VALUES (%s, %s, %s, 20, %s, %s, %s, %s, %s, %s, %s, 0.74)
+                ON CONFLICT (client_id, day, engine) DO UPDATE
+                  SET prompts_tracked = EXCLUDED.prompts_tracked,
+                      prompts_visible = EXCLUDED.prompts_visible,
+                      mention_rate = EXCLUDED.mention_rate,
+                      linked_rate = EXCLUDED.linked_rate,
+                      brand_citations = EXCLUDED.brand_citations,
+                      total_citations = EXCLUDED.total_citations,
+                      citation_share = EXCLUDED.citation_share,
+                      share_of_voice = EXCLUDED.share_of_voice,
+                      avg_sentiment = EXCLUDED.avg_sentiment
+                """,
+                (
+                    str(DEMO_CLIENT_ID),
+                    d.isoformat(),
+                    eng,
+                    vis_cnt,
+                    m_rate,
+                    round(m_rate * 0.72, 4),
+                    b_cites,
+                    t_cites,
+                    c_share,
+                    round(c_share * 0.9, 4),
+                ),
+            )
+
+    # ── Seed published content, pipeline drafts, publications & won gaps ──
+    feeds_target_id = _sid("target-feeds", DEMO_CLIENT_ID)
+    cur.execute(
+        """
+        INSERT INTO publish_targets (id, client_id, kind, status, name, is_default, last_test_status, last_tested_at)
+        VALUES (%s, %s, 'feeds', 'active', 'Acme Edge Feeds', true, 'ok', now())
+        ON CONFLICT (id) DO NOTHING
+        """,
+        (str(feeds_target_id), str(DEMO_CLIENT_ID)),
+    )
+    cur.execute(
+        """
+        INSERT INTO feeds_sites (client_id, mount_path, custom_domain)
+        VALUES (%s, '/feeds', 'feeds.acmecorp.com')
+        ON CONFLICT (client_id) DO NOTHING
+        """,
+        (str(DEMO_CLIENT_ID),),
+    )
+
+    class _SeedContentSpec(TypedDict):
+        key: str
+        prompt_id: UUID
+        title: str
+        slug: str
+        angle: str
+        status: str
+        days_ago: int | None
+        won_days_ago: int | None
+        gap_type: str | None
+        claim_text: str
+        proof_detail: str | None
+
+    seeded_content: list[_SeedContentSpec] = [
+        {
+            "key": "won-1",
+            "prompt_id": prompt_ids[5],
+            "title": "AI-Crawlable Architecture Guide for SaaS Docs",
+            "slug": "ai-crawlable-architecture-guide",
+            "angle": "Schema markup, clean semantic headings, and fast SSR rendering for frontier crawlers.",
+            "status": "published",
+            "days_ago": 8,
+            "won_days_ago": 5,
+            "gap_type": "absent",
+            "claim_text": "Structured JSON-LD FAQ and Product schema increases deterministic citation parsing.",
+            "proof_detail": "Cited on ChatGPT & Perplexity across 4 consecutive daily runs after publish.",
+        },
+        {
+            "key": "won-2",
+            "prompt_id": prompt_ids[6],
+            "title": "Enterprise AI Visibility & Attribution Benchmark 2026",
+            "slug": "enterprise-ai-visibility-benchmark",
+            "angle": "Side-by-side citation latency and answer accuracy benchmarks vs RivalTech.",
+            "status": "published",
+            "days_ago": 4,
+            "won_days_ago": 2,
+            "gap_type": "competitor_cited",
+            "claim_text": "Verified k=3 repeated prompt sampling reduces single-run hallucination variance.",
+            "proof_detail": "Overtakes RivalTech on Perplexity & Gemini with owned acmecorp.com URL cited #1.",
+        },
+        {
+            "key": "review-3",
+            "prompt_id": prompt_ids[3],
+            "title": "Multi-Engine Citation Tracking Playbook",
+            "slug": "multi-engine-citation-playbook",
+            "angle": "Measuring mention rate vs owned citation share across generative search.",
+            "status": "client_review",
+            "days_ago": None,
+            "won_days_ago": None,
+            "gap_type": None,
+            "claim_text": "Owned citation share tracks linked brand domains separately from unlinked mentions.",
+            "proof_detail": None,
+        },
+        {
+            "key": "approved-4",
+            "prompt_id": prompt_ids[4],
+            "title": "LLM Grounding & Claim Verification Checklist",
+            "slug": "llm-grounding-verification-checklist",
+            "angle": "Human-in-the-loop claim verification workflow before publishing AI drafts.",
+            "status": "approved",
+            "days_ago": None,
+            "won_days_ago": None,
+            "gap_type": None,
+            "claim_text": "Every statistic requires an inline verified source URL prior to approval.",
+            "proof_detail": None,
+        },
+    ]
+
+    for item in seeded_content:
+        brief_id = _sid("brief", DEMO_CLIENT_ID, item["key"])
+        item_id = _sid("item", DEMO_CLIENT_ID, item["key"])
+        ver_id = _sid("ver", DEMO_CLIENT_ID, item["key"])
+        appr_id = _sid("appr", DEMO_CLIENT_ID, item["key"])
+        pub_id = _sid("pub", DEMO_CLIENT_ID, item["key"])
+        pub_url = f"https://feeds.acmecorp.com/{item['slug']}.html"
+
+        cur.execute(
+            """
+            INSERT INTO content_briefs
+              (id, client_id, title, angle, outline, sources, status, grounding_rules, created_by)
+            VALUES (%s, %s, %s, %s, '["Executive summary", "Architecture & proof", "FAQ"]'::jsonb,
+                    '["https://acmecorp.com/docs"]'::jsonb, 'approved', '{}'::jsonb, %s)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (str(brief_id), str(DEMO_CLIENT_ID), item["title"], item["angle"], str(DEMO_USER_ID)),
+        )
+
+        days_ago = item["days_ago"]
+        pub_ts = (
+            datetime.now(UTC) - timedelta(days=days_ago)
+            if days_ago is not None
+            else None
+        )
+        cur.execute(
+            """
+            INSERT INTO content_items
+              (id, client_id, brief_id, type, slug, status, published_at, published_url, publish_target_id)
+            VALUES (%s, %s, %s, 'article', %s, CAST(%s AS content_status_t), %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE
+              SET status = EXCLUDED.status,
+                  published_at = COALESCE(EXCLUDED.published_at, content_items.published_at),
+                  published_url = COALESCE(EXCLUDED.published_url, content_items.published_url)
+            """,
+            (
+                str(item_id),
+                str(DEMO_CLIENT_ID),
+                str(brief_id),
+                item["slug"],
+                item["status"],
+                pub_ts,
+                pub_url if item["status"] == "published" else None,
+                str(feeds_target_id),
+            ),
+        )
+
+        claims_json = json.dumps(
+            [
+                {
+                    "text": item["claim_text"],
+                    "source_url": "https://acmecorp.com/docs",
+                    "verified": item["status"] != "client_review",
+                    "status": "verified" if item["status"] != "client_review" else "pending",
+                }
+            ]
+        )
+        body_md = f"# {item['title']}\n\n{item['angle']}\n\n## Verified Proof\n\n{item['claim_text']}\n"
+        body_html = f"<h1>{item['title']}</h1><p>{item['angle']}</p><p>{item['claim_text']}</p>"
+        cur.execute(
+            """
+            INSERT INTO content_versions
+              (id, content_item_id, client_id, version_no, title, body_md, body_html,
+               jsonld, meta, author_kind, claims, word_count, reading_time_min)
+            VALUES (%s, %s, %s, 1, %s, %s, %s, '{}'::jsonb, '{}'::jsonb, 'human', CAST(%s AS jsonb), 1420, 6)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (str(ver_id), str(item_id), str(DEMO_CLIENT_ID), item["title"], body_md, body_html, claims_json),
+        )
+        cur.execute(
+            "UPDATE content_items SET current_version_id = %s WHERE id = %s AND current_version_id IS NULL",
+            (str(ver_id), str(item_id)),
+        )
+        cur.execute(
+            """
+            INSERT INTO content_prompt_map (content_item_id, prompt_id, is_primary)
+            VALUES (%s, %s, true)
+            ON CONFLICT DO NOTHING
+            """,
+            (str(item_id), str(item["prompt_id"])),
+        )
+
+        appr_status = "pending" if item["status"] == "client_review" else "approved"
+        cur.execute(
+            """
+            INSERT INTO approvals (id, client_id, subject_type, subject_id, status, requested_by)
+            VALUES (%s, %s, 'version', %s, CAST(%s AS approval_status_t), %s)
+            ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status
+            """,
+            (str(appr_id), str(DEMO_CLIENT_ID), str(ver_id), appr_status, str(DEMO_USER_ID)),
+        )
+
+        if item["status"] == "published" and pub_ts is not None:
+            cur.execute(
+                """
+                INSERT INTO publications
+                  (id, content_item_id, client_id, version_id, target_id, external_id, url,
+                   status, title, published_at, http_status, canonical_verified, jsonld_verified, verified_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'succeeded', %s, %s, 200, true, true, %s)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (
+                    str(pub_id),
+                    str(item_id),
+                    str(DEMO_CLIENT_ID),
+                    str(ver_id),
+                    str(feeds_target_id),
+                    item["slug"],
+                    pub_url,
+                    item["title"],
+                    pub_ts,
+                    pub_ts,
+                ),
+            )
+
+        won_days_ago = item["won_days_ago"]
+        if won_days_ago is not None:
+            gap_id = _sid("gap", DEMO_CLIENT_ID, item["key"])
+            won_ts = datetime.now(UTC) - timedelta(days=won_days_ago)
+            det_ts = pub_ts - timedelta(days=4) if pub_ts else won_ts - timedelta(days=7)
+            gap_details = json.dumps(
+                {
+                    "engine": "perplexity",
+                    "prompt_text": DEMO_PROMPTS[prompt_ids.index(item["prompt_id"])][0],
+                    "proof": item["proof_detail"],
+                }
+            )
+            cur.execute(
+                """
+                INSERT INTO gaps
+                  (id, client_id, prompt_id, gap_type, details, status, detected_at, closed_at,
+                   published_content_id, verified_at, verification_result, verification_detail, verification_checked_at)
+                VALUES (%s, %s, %s, %s, CAST(%s AS jsonb), 'won', %s, %s, %s, %s, 'verified', %s, %s)
+                ON CONFLICT (id) DO UPDATE
+                  SET status = 'won',
+                      closed_at = EXCLUDED.closed_at,
+                      published_content_id = EXCLUDED.published_content_id,
+                      verified_at = EXCLUDED.verified_at,
+                      verification_result = EXCLUDED.verification_result,
+                      verification_detail = EXCLUDED.verification_detail
+                """,
+                (
+                    str(gap_id),
+                    str(DEMO_CLIENT_ID),
+                    str(item["prompt_id"]),
+                    item["gap_type"],
+                    gap_details,
+                    det_ts,
+                    won_ts,
+                    str(item_id),
+                    won_ts,
+                    item["proof_detail"],
+                    won_ts,
                 ),
             )
 
