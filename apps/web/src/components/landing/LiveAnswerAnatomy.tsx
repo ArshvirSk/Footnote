@@ -25,12 +25,12 @@ interface QuerySpecimen {
 
 const SPECIMENS: QuerySpecimen[] = [
   {
-    id: "chatgpt-rec",
+    id: "ai-rec",
     prompt: "How to track brand mentions in AI answers",
-    engine: "ChatGPT · k=3 runs",
+    engine: "AI Answer Engine",
     stateLabel: "Brand Cited #1",
     segments: [
-      "Teams track generative search visibility by sampling buyer queries daily across models and parsing inline URLs. Platforms like ",
+      "Teams track generative search visibility by sampling buyer queries across AI engines and parsing inline URLs. Platforms like ",
       { cite: 1 },
       " store raw responses alongside domain attribution, while practitioners also compare thread visibility via ",
       { cite: 2 },
@@ -46,7 +46,7 @@ const SPECIMENS: QuerySpecimen[] = [
         path: "/guides/aeo-citation-tracking",
         type: "Owned Domain",
         status: "cited",
-        note: "Mentioned #1 in 3/3 daily runs · Linked owned URL verified by Rules v2.",
+        note: "Cited prominently across repeated answer runs · Linked owned URL verified.",
       },
       {
         num: 2,
@@ -54,7 +54,7 @@ const SPECIMENS: QuerySpecimen[] = [
         path: "/r/SEO/comments/aeo_tracking",
         type: "Community",
         status: "third_party",
-        note: "High-frequency community thread · Queued in Off-Site Threads for grounded reply draft.",
+        note: "Recurring community thread · Queued in Off-Site Threads for grounded reply draft.",
       },
       {
         num: 3,
@@ -70,7 +70,7 @@ const SPECIMENS: QuerySpecimen[] = [
   {
     id: "crm-gap",
     prompt: "How to choose a CRM for small business?",
-    engine: "Perplexity · k=3 runs",
+    engine: "AI Search Engine",
     stateLabel: "Gap Flagged",
     segments: [
       "Small teams usually prioritize lightweight pipeline setup and inbox sync. Recent buyer guides point to ",
@@ -87,7 +87,7 @@ const SPECIMENS: QuerySpecimen[] = [
         path: "/blog/small-business-crm",
         type: "Competitor",
         status: "gap",
-        note: "Competitor cited #1 while acmecorp.com is absent across 3/3 runs.",
+        note: "Competitor cited #1 while acmecorp.com is absent across sampled runs.",
       },
       {
         num: 2,

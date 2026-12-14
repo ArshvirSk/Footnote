@@ -20,15 +20,15 @@ interface PromptRow {
 
 const PROMPT_ROWS: PromptRow[] = [
   {
-    query: "How to appear in ChatGPT recommendations",
+    query: "How to appear in AI assistant recommendations",
     funnel: "Decision",
     intent: 90,
     status: "Visible · Owned #1",
     cells: [
-      { engine: "ChatGPT", runs: [true, true, true], citation: "acmecorp.com/aeo", domainType: "Owned" },
-      { engine: "Gemini", runs: [true, true, false], citation: "acmecorp.com/docs", domainType: "Owned" },
-      { engine: "Perplexity", runs: [true, true, true], citation: "reddit.com/r/SEO", domainType: "Community" },
-      { engine: "Grok", runs: [true, true, false], citation: "acmecorp.com/aeo", domainType: "Owned" },
+      { engine: "Chat Assistant", runs: [true, true, true], citation: "acmecorp.com/aeo", domainType: "Owned" },
+      { engine: "Search AI", runs: [true, true, false], citation: "acmecorp.com/docs", domainType: "Owned" },
+      { engine: "Citation Engine", runs: [true, true, true], citation: "reddit.com/r/SEO", domainType: "Community" },
+      { engine: "Real-Time AI", runs: [true, true, false], citation: "acmecorp.com/aeo", domainType: "Owned" },
     ],
   },
   {
@@ -37,22 +37,22 @@ const PROMPT_ROWS: PromptRow[] = [
     intent: 60,
     status: "Gap Detected",
     cells: [
-      { engine: "ChatGPT", runs: [false, false, false], citation: "rivaltech.io/crm", domainType: "Competitor" },
-      { engine: "Gemini", runs: [false, false, false], citation: "g2.com/crm-tools", domainType: "Directory" },
-      { engine: "Perplexity", runs: [false, false, false], citation: "rivaltech.io/guide", domainType: "Competitor" },
-      { engine: "Grok", runs: [true, false, false], citation: "acmecorp.com/crm", domainType: "Owned" },
+      { engine: "Chat Assistant", runs: [false, false, false], citation: "rivaltech.io/crm", domainType: "Competitor" },
+      { engine: "Search AI", runs: [false, false, false], citation: "g2.com/crm-tools", domainType: "Directory" },
+      { engine: "Citation Engine", runs: [false, false, false], citation: "rivaltech.io/guide", domainType: "Competitor" },
+      { engine: "Real-Time AI", runs: [true, false, false], citation: "acmecorp.com/crm", domainType: "Owned" },
     ],
   },
   {
-    query: "Top AI-powered marketing platforms 2025",
+    query: "Top AI-powered marketing platforms",
     funnel: "Awareness",
     intent: 55,
-    status: "Slipped (-7d)",
+    status: "Visibility Slip",
     cells: [
-      { engine: "ChatGPT", runs: [false, false, false], citation: "rivaltech.io/blog", domainType: "Competitor" },
-      { engine: "Gemini", runs: [false, false, false], citation: "rivaltech.io/ai", domainType: "Competitor" },
-      { engine: "Perplexity", runs: [true, false, false], citation: "reddit.com/r/martech", domainType: "Community" },
-      { engine: "Grok", runs: [false, false, false], citation: "g2.com/marketing", domainType: "Directory" },
+      { engine: "Chat Assistant", runs: [false, false, false], citation: "rivaltech.io/blog", domainType: "Competitor" },
+      { engine: "Search AI", runs: [false, false, false], citation: "rivaltech.io/ai", domainType: "Competitor" },
+      { engine: "Citation Engine", runs: [true, false, false], citation: "reddit.com/r/martech", domainType: "Community" },
+      { engine: "Real-Time AI", runs: [false, false, false], citation: "g2.com/marketing", domainType: "Directory" },
     ],
   },
 ];
@@ -75,7 +75,7 @@ export default function ParserAndTelemetryShowcase() {
               Multi-Engine Repeatability Matrix
             </div>
             <div className="text-sm font-bold text-slate-900">
-              k = 3 independent runs per prompt / day
+              Repeated daily sampling across engines
             </div>
           </div>
           <span className="font-mono text-[10px] px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
@@ -102,7 +102,7 @@ export default function ParserAndTelemetryShowcase() {
                   <span className="text-sm font-semibold text-slate-900">{row.query}</span>
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-[10px] text-slate-500">
-                      Intent {row.intent} · {row.funnel}
+                      {row.funnel}
                     </span>
                     <span
                       className={`font-mono text-[10px] font-semibold px-2 py-0.5 rounded border ${
@@ -158,7 +158,7 @@ export default function ParserAndTelemetryShowcase() {
                 {activePrompt.query}
               </div>
             </div>
-            <span className="font-mono text-[10px] text-slate-400">Threshold &ge;50%</span>
+            <span className="font-mono text-[10px] text-slate-400">Multi-run check</span>
           </div>
 
           <div className="p-5 space-y-2.5">
@@ -178,7 +178,9 @@ export default function ParserAndTelemetryShowcase() {
                         <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                       )}
                       <span className="font-semibold text-slate-900">{cell.engine}</span>
-                      <span className="font-mono text-[10px] text-slate-500">({hits}/3 runs)</span>
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {pass ? "Consistent" : "Gap"}
+                      </span>
                     </div>
                     <div className="font-mono text-[11px] text-slate-600 truncate flex items-center gap-1 pl-5">
                       <Globe className="w-3 h-3 text-slate-400 shrink-0" />

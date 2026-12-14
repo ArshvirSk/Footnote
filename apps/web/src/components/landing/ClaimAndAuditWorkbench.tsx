@@ -14,12 +14,12 @@ interface DraftClaim {
 const INITIAL_CLAIMS: DraftClaim[] = [
   {
     id: "c1",
-    statement: "Executes k=3 daily repeated queries across ChatGPT, Gemini, Perplexity, and Grok.",
-    sourceUrl: "https://acmecorp.com/methodology#k-sampling",
+    statement: "Executes repeated daily queries across leading AI search and answer engines.",
+    sourceUrl: "https://acmecorp.com/methodology#sampling",
   },
   {
     id: "c2",
-    statement: "Closes visibility gaps automatically after >=2 distinct post-publish days cite the brand.",
+    statement: "Closes visibility gaps automatically once sustained post-publish runs cite the brand.",
     sourceUrl: "https://acmecorp.com/docs/gap-verification",
   },
 ];
@@ -61,8 +61,8 @@ Sitemap: https://acmecorp.com/sitemap.xml`,
 > B2B automation & citation-verified workflows.
 
 ## Primary Documentation
-- [Methodology](https://acmecorp.com/methodology.md): k=3 visibility formulas
-- [Gap Proof](https://acmecorp.com/docs/gap-verification.md): >=2-day verification`,
+- [Methodology](https://acmecorp.com/methodology.md): Citation scoring formulas
+- [Gap Proof](https://acmecorp.com/docs/gap-verification.md): Closed-loop verification`,
   },
 };
 
@@ -107,7 +107,7 @@ export default function ClaimAndAuditWorkbench() {
                   : "bg-amber-50 text-amber-800 border-amber-200"
               }`}
             >
-              {unverifiedCount} unverified
+              {approvedReady ? "Ready to sign off" : "Verification required"}
             </span>
           </div>
 
@@ -180,7 +180,7 @@ export default function ClaimAndAuditWorkbench() {
               <>
                 <Lock className="w-4 h-4 text-amber-700 shrink-0" />
                 <span className="font-medium text-amber-900">
-                  Approval API returns HTTP 400 until unverified claims = 0
+                  Approval API stays locked until every claim carries proof
                 </span>
               </>
             )}

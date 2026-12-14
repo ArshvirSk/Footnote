@@ -19,7 +19,7 @@ import ParserAndTelemetryShowcase from "../components/landing/ParserAndTelemetry
 const ECOSYSTEM_GROUPS = [
   {
     label: "Answer Engines",
-    items: "ChatGPT · Gemini · Perplexity · Grok · Claude · Google AIO",
+    items: "Leading AI Assistants & Generative Search Surfaces",
   },
   {
     label: "Search & Analytics",
@@ -27,11 +27,11 @@ const ECOSYSTEM_GROUPS = [
   },
   {
     label: "Publishing Targets",
-    items: "WordPress REST · Hosted Edge /feeds · /llms.txt",
+    items: "WordPress REST · Hosted Edge Feeds · /llms.txt",
   },
   {
     label: "Core Architecture",
-    items: "FastAPI · Next.js · PostgreSQL (pgvector + RLS) · Arq + Redis",
+    items: "FastAPI · Next.js · PostgreSQL (pgvector + RLS) · Redis",
   },
 ];
 
@@ -40,7 +40,7 @@ const SECURITY_PILLARS = [
     icon: Database,
     title: "OpenAPI-Enumerated Tenant Isolation + Postgres RLS",
     detail:
-      "Every non-public route enforces organization and client membership in FastAPI and again inside per-request PostgreSQL Row-Level Security contexts across 6 RBAC roles.",
+      "Every non-public route enforces organization and client membership in FastAPI and again inside per-request PostgreSQL Row-Level Security contexts across scoped Ops and Portal roles.",
   },
   {
     icon: KeyRound,
@@ -56,11 +56,11 @@ const SECURITY_PILLARS = [
   },
 ];
 
-const VERIFIED_BENCHMARKS = [
-  { value: "222", label: "Backend tests passing on unseeded PostgreSQL" },
-  { value: "30,000", label: "Mocked runs in scale load test (0 worker errors)" },
-  { value: "1,860 ms", label: "PostgreSQL backup dump & restore parity drill" },
-  { value: "21", label: "SQL migrations with RLS defense-in-depth" },
+const SECURITY_GUARANTEES = [
+  { title: "Fail-Closed Execution", detail: "Zero silent mock fallbacks on live customer websites" },
+  { title: "Per-Request Isolation", detail: "Tenant boundaries verified across routes & Postgres RLS" },
+  { title: "Preview + Audit Receipt", detail: "Every workflow write shows inputs & outcome trail" },
+  { title: "Verified Recovery", detail: "Point-in-time PostgreSQL backup & restore parity checks" },
 ];
 
 export default function LandingPage() {
@@ -129,9 +129,8 @@ export default function LandingPage() {
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
-              Footnote samples buyer prompts <code className="font-mono text-sm text-slate-800">k=3</code> times a day
-              across ChatGPT, Gemini, Perplexity, and Grok, catches where competitors win the citation slot, and routes
-              fixes through human-verified publishing.
+              Footnote tracks how AI search and answer engines cite your brand, catches where competitors win the
+              citation slot, and routes fixes through human-verified publishing.
             </p>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -193,8 +192,8 @@ export default function LandingPage() {
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 max-w-md">
-              LLMs drift across temperatures. Footnote requires &ge;50% mention consistency across repeated runs and
-              classifies every URL into Owned, Competitor, Community, or Directory.
+              LLMs shift across temperatures. Footnote samples prompts repeatedly to measure citation consistency and
+              classifies every referenced URL into Owned, Competitor, Community, or Directory.
             </p>
           </div>
 
@@ -215,8 +214,8 @@ export default function LandingPage() {
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 max-w-md">
-              Content approval is blocked in code until claims carry proof, and gaps close only after &ge;2 real
-              post-publish days confirm citations.
+              Content approval stays blocked in code until claims carry proof, and gaps close only after sustained real
+              post-publish citations.
             </p>
           </div>
 
@@ -305,12 +304,12 @@ export default function LandingPage() {
             </div>
           </div>
 
-          {/* Hairline Verified Benchmarks Bar */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-800 rounded-xl bg-slate-900/50 divide-y lg:divide-y-0 lg:divide-x divide-slate-800">
-            {VERIFIED_BENCHMARKS.map((stat) => (
-              <div key={stat.label} className="p-5 space-y-1">
-                <div className="font-mono text-2xl font-bold text-sky-400">{stat.value}</div>
-                <div className="text-xs text-slate-400 leading-snug">{stat.label}</div>
+          {/* Hairline Security Guarantees Bar */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-slate-800 rounded-xl bg-slate-900/50 divide-y sm:divide-y-0 sm:divide-x divide-slate-800">
+            {SECURITY_GUARANTEES.map((item) => (
+              <div key={item.title} className="p-5 space-y-1.5">
+                <div className="font-mono text-xs font-bold text-sky-400 uppercase tracking-wider">{item.title}</div>
+                <div className="text-xs text-slate-400 leading-snug">{item.detail}</div>
               </div>
             ))}
           </div>
