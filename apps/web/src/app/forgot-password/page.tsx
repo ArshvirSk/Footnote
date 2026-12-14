@@ -31,8 +31,8 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
-      <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 space-y-5 shadow-2xl">
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 space-y-5 shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 pb-4">
           <BrandWordmark className="h-8 w-auto" />
           <Link href="/login" className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900">

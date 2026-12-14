@@ -39,8 +39,8 @@ function ResetPasswordInner() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
-      <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 space-y-5 shadow-2xl">
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 space-y-5 shadow-sm">
         <div className="border-b border-slate-100 pb-4">
           <BrandWordmark className="h-8 w-auto" />
         </div>

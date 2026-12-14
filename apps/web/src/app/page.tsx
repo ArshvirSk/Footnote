@@ -1,120 +1,107 @@
 import Link from "next/link";
-import { BrandEmblem } from "@/components/BrandMark";
+import { BrandEmblem, BrandWordmark } from "@/components/BrandMark";
 import {
-  AlertTriangle,
   ArrowRight,
-  Bot,
   Calculator,
-  CheckCircle2,
   Database,
   FileCode2,
+  GitBranch,
   KeyRound,
-  Layers,
   Lock,
-  Search,
   ShieldCheck,
-  Sparkles,
-  Zap,
 } from "lucide-react";
+import LandingHeroBg from "../components/LandingHeroBg";
 import LandingPreview from "../components/LandingPreview";
+import ClaimAndAuditWorkbench from "../components/landing/ClaimAndAuditWorkbench";
+import LiveAnswerAnatomy from "../components/landing/LiveAnswerAnatomy";
+import ParserAndTelemetryShowcase from "../components/landing/ParserAndTelemetryShowcase";
 
-const CAPABILITIES = [
+const ECOSYSTEM_GROUPS = [
   {
-    icon: Search,
-    title: "Multi-Engine AI Tracking + Query Fan-Out",
-    description:
-      "Execute buyer-intent prompts across ChatGPT, Gemini, Google AI Overviews, Perplexity, Claude, and Grok—plus inspect the exact grounded web search sub-queries engines used.",
+    label: "Answer Engines",
+    items: "ChatGPT · Gemini · Perplexity · Grok · Claude · Google AIO",
   },
   {
-    icon: AlertTriangle,
-    title: "Hallucination & Negative-Drift Guardrails",
-    description:
-      "Every brand mention is screened deterministically against your Brand Profile, product facts, and banned claims so fabricated offers or shutdown rumors surface immediately.",
+    label: "Search & Analytics",
+    items: "Google Search Console · GA4 AI Referrals (optional)",
   },
   {
-    icon: Zap,
-    title: "1-Click Website Auto-Calibrate",
-    description:
-      "Drop in a domain and seed the Brand Profile from homepage metadata, generate and prioritize buyer-intent prompts, and kick off an initial AEO site audit in one step.",
+    label: "Publishing Targets",
+    items: "WordPress REST · Hosted Edge /feeds · /llms.txt",
   },
   {
-    icon: Bot,
-    title: "Edge /llms.txt & AI Crawler Telemetry",
-    description:
-      "Publish clean Markdown mirrors and canonical /llms.txt guides through Cloudflare Workers while streaming GPTBot, ClaudeBot, and PerplexityBot crawl hits into Footnote.",
-  },
-  {
-    icon: FileCode2,
-    title: "Technical AEO & PageSpeed Diagnostics",
-    description:
-      "Inspect per-bot robots.txt directives, validate Organization/FAQ JSON-LD schema and entity drift, pull Lighthouse mobile metrics, and export developer fix briefs.",
-  },
-  {
-    icon: Layers,
-    title: "Closed-Loop Content & Client Portal",
-    description:
-      "Route visibility gaps from researched brief to human client approval, publish to Ghost or WordPress, and mark gaps Won only when nightly re-runs confirm new citations.",
+    label: "Core Architecture",
+    items: "FastAPI · Next.js · PostgreSQL (pgvector + RLS) · Arq + Redis",
   },
 ];
 
 const SECURITY_PILLARS = [
   {
     icon: Database,
-    title: "Postgres Row-Level Security",
+    title: "OpenAPI-Enumerated Tenant Isolation + Postgres RLS",
     detail:
-      "Organization and client scoping enforced both in FastAPI dependencies and in Neon Postgres RLS policies.",
+      "Every non-public route enforces organization and client membership in FastAPI and again inside per-request PostgreSQL Row-Level Security contexts across 6 RBAC roles.",
   },
   {
     icon: KeyRound,
-    title: "AES-256-GCM Secret Vault",
+    title: "Versioned AES-256-GCM Secret Vault & SSRF Defense",
     detail:
-      "CMS credentials and OAuth tokens are encrypted at rest via ENCRYPTION_KEY, alongside HS256 Ghost Admin JWT signing.",
+      "WordPress passwords and Google OAuth tokens stay encrypted with versioned key rotation, private/loopback SSRF egress guards, and automatic log redaction.",
   },
   {
     icon: Lock,
-    title: "Fail-Closed Route & Storage Gates",
+    title: "Rotating Cookie Sessions, CSRF & Cost Circuit Breakers",
     detail:
-      "Unsigned artifact downloads reject unauthenticated requests, and role gates separate the Agency Ops Console from the read-scoped Client Portal.",
+      "httpOnly cookies paired with double-submit CSRF tokens, login lockout rate limits, and hard per-website & global monthly spend caps.",
   },
+];
+
+const VERIFIED_BENCHMARKS = [
+  { value: "222", label: "Backend tests passing on unseeded PostgreSQL" },
+  { value: "30,000", label: "Mocked runs in scale load test (0 worker errors)" },
+  { value: "1,860 ms", label: "PostgreSQL backup dump & restore parity drill" },
+  { value: "21", label: "SQL migrations with RLS defense-in-depth" },
 ];
 
 export default function LandingPage() {
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-sky-500 selection:text-slate-950 flex flex-col">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Navbar */}
-      <header className="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md sticky top-0 z-40">
-        <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
-          <Link href="/" className="flex items-center gap-2.5 text-white font-bold tracking-tight text-lg shrink-0">
-            <BrandEmblem size={32} />
-            <span>Footnote</span>
+      <header className="h-16 bg-white/85 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto px-6 h-full flex items-center justify-between gap-6">
+          <Link href="/" className="flex items-center shrink-0" aria-label="Footnote Home">
+            <BrandWordmark className="h-7 sm:h-8 w-auto" />
           </Link>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm text-slate-400">
-            <a href="#workflow" className="hover:text-white transition">
-              Workflow
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
+            <a href="#repeatability" className="hover:text-slate-900 transition">
+              Parser &amp; Matrix
             </a>
-            <a href="#capabilities" className="hover:text-white transition">
-              Capabilities
+            <a href="#gates" className="hover:text-slate-900 transition">
+              Claim Gate &amp; Fixes
             </a>
-            <a href="#security" className="hover:text-white transition">
+            <a href="#workspace" className="hover:text-slate-900 transition">
+              Console Preview
+            </a>
+            <a href="#security" className="hover:text-slate-900 transition">
               Security
             </a>
-            <Link href="/methodology" className="hover:text-white transition inline-flex items-center gap-1.5">
-              <Calculator className="w-3.5 h-3.5 text-sky-400" />
+            <Link href="/methodology" className="hover:text-slate-900 transition inline-flex items-center gap-1.5">
+              <Calculator className="w-3.5 h-3.5 text-slate-500" />
               Methodology
             </Link>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <Link
               href="/login"
-              className="text-xs sm:text-sm text-slate-300 hover:text-white font-medium px-3 py-1.5 rounded-lg hover:bg-slate-900 transition"
+              className="text-xs sm:text-sm font-medium text-slate-700 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-transparent hover:border-slate-200 hover:bg-slate-50 transition"
             >
               Sign in
             </Link>
             <Link
               href="/ops"
-              className="inline-flex items-center gap-1.5 text-xs sm:text-sm bg-white hover:bg-slate-100 text-slate-950 font-semibold px-4 py-2 rounded-xl shadow transition"
+              className="inline-flex items-center gap-1.5 text-xs sm:text-sm bg-slate-900 hover:bg-slate-800 text-white font-semibold px-4 py-2 rounded-lg shadow-xs transition"
             >
               Open Console
               <ArrowRight className="w-3.5 h-3.5" />
@@ -123,177 +110,262 @@ export default function LandingPage() {
         </div>
       </header>
 
-      {/* Hero Section — signature subtle aqua-blue atmospheric glow */}
-      <section className="relative overflow-hidden pt-16 pb-20 sm:pt-24 sm:pb-24 border-b border-slate-900">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_75%_65%_at_50%_-10%,rgba(56,189,248,0.22),rgba(15,23,42,0))]" />
-        <div className="absolute top-28 right-16 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="max-w-[1440px] mx-auto px-6 relative z-10 space-y-12">
-          <div className="max-w-3xl mx-auto text-center space-y-6">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-sky-500/10 border border-sky-400/25 text-sky-300 text-xs font-semibold">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Answer Engine Optimization &amp; Closed-Loop SEO Infrastructure</span>
+      {/* Section 1: Signature Footnote Hero — Split Copy + Interactive [1] [2] [3] Citation Specimen */}
+      <section className="relative overflow-hidden py-14 sm:py-20 bg-white border-b border-slate-200">
+        <LandingHeroBg />
+        <div className="max-w-7xl mx-auto px-6 relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+          <div className="lg:col-span-6 space-y-6">
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/95 border border-slate-200 text-[11px] font-mono uppercase tracking-wider text-slate-600 shadow-2xs">
+              <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white font-bold">[1]</span>
+              <span>Answer Engine Citation Operations</span>
             </div>
 
-            <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-white leading-[1.08]">
-              Measure, fix, and prove{" "}
-              <span className="text-sky-400">how AI engines cite your brand.</span>
+            <h1 className="text-4xl sm:text-5xl font-bold tracking-[-0.03em] text-slate-900 leading-[1.07]">
+              Own the{" "}
+              <span className="inline-flex items-center px-2 py-0.5 mx-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 font-mono text-3xl sm:text-4xl align-middle">
+                [1]
+              </span>{" "}
+              footnote inside AI answers.
             </h1>
 
-            <p className="text-base sm:text-lg text-slate-400 leading-relaxed max-w-2xl mx-auto">
-              Footnote connects multi-model visibility collection, technical AI-crawler audits, edge{" "}
-              <code className="text-slate-200 font-mono text-sm">/llms.txt</code> serving, editorial content
-              production, and client approvals inside one verifiable workspace.
+            <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
+              Footnote samples buyer prompts <code className="font-mono text-sm text-slate-800">k=3</code> times a day
+              across ChatGPT, Gemini, Perplexity, and Grok, catches where competitors win the citation slot, and routes
+              fixes through human-verified publishing.
             </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-3.5 pt-2">
+            <div className="flex flex-wrap items-center gap-3">
               <Link
                 href="/login"
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm transition"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm shadow-xs transition"
               >
                 Launch Workspace
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <Link
                 href="/methodology"
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-sm transition"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white/95 hover:bg-slate-50 text-slate-800 border border-slate-200 font-semibold text-sm shadow-2xs transition"
               >
-                <Calculator className="w-4 h-4 text-sky-400" />
-                View Measurement Formulas
+                <Calculator className="w-4 h-4 text-slate-500" />
+                Scoring Methodology
               </Link>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pt-3 text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-                Zero silent mock fallbacks
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-                Deterministic Rules v2 + 40/40 eval parity
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-                Separate Ops Console &amp; Client Portal
-              </span>
+            <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono text-slate-500">
+              <span>Rules v2 parser</span>
+              <span>·</span>
+              <span>Zero silent mock fallbacks</span>
+              <span>·</span>
+              <span>GSC + optional GA4</span>
             </div>
           </div>
 
-          {/* Interactive Workflow Preview */}
-          <div id="workflow" className="scroll-mt-24">
+          <div className="lg:col-span-6">
+            <LiveAnswerAnatomy />
+          </div>
+        </div>
+      </section>
+
+      {/* Section 2: Hairline Infrastructure & Engine Strip */}
+      <section className="border-b border-slate-200 bg-white">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+          {ECOSYSTEM_GROUPS.map((grp) => (
+            <div key={grp.label} className="px-6 py-4 space-y-1">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                {grp.label}
+              </div>
+              <div className="text-xs font-medium text-slate-800 leading-relaxed">{grp.items}</div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Section 3: Interactive k=3 Repeatability Matrix & Citation Taxonomy */}
+      <section id="repeatability" className="py-16 sm:py-20 border-b border-slate-200 bg-slate-50 scroll-mt-20">
+        <div className="max-w-7xl mx-auto px-6 space-y-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="max-w-2xl space-y-2">
+              <div className="font-mono text-[11px] uppercase tracking-wider text-sky-700 font-semibold">
+                Deterministic Collection &amp; Parsing
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                Inspect every citation, run-by-run, across models.
+              </h2>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 max-w-md">
+              LLMs drift across temperatures. Footnote requires &ge;50% mention consistency across repeated runs and
+              classifies every URL into Owned, Competitor, Community, or Directory.
+            </p>
+          </div>
+
+          <ParserAndTelemetryShowcase />
+        </div>
+      </section>
+
+      {/* Section 4: Interactive Claim-Verification Gate & Developer Diff Workbench */}
+      <section id="gates" className="py-16 sm:py-20 border-b border-slate-200 bg-white scroll-mt-20">
+        <div className="max-w-7xl mx-auto px-6 space-y-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="max-w-2xl space-y-2">
+              <div className="font-mono text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+                Human Gates &amp; Fix Export
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                Never ship unverified claims—or silent site mutations.
+              </h2>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 max-w-md">
+              Content approval is blocked in code until claims carry proof, and gaps close only after &ge;2 real
+              post-publish days confirm citations.
+            </p>
+          </div>
+
+          <ClaimAndAuditWorkbench />
+        </div>
+      </section>
+
+      {/* Section 5: Interactive Full Footnote Ops Shell */}
+      <section id="workspace" className="py-16 sm:py-20 border-b border-slate-200 bg-slate-50 scroll-mt-20">
+        <div className="max-w-7xl mx-auto px-6 space-y-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="max-w-2xl space-y-2">
+              <div className="font-mono text-[11px] uppercase tracking-wider text-sky-700 font-semibold">
+                Ops Console &amp; Client Portal
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                One action queue uniting visibility, technical fixes, content &amp; results.
+              </h2>
+            </div>
+            <Link
+              href="/ops"
+              className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-900 hover:text-sky-700 transition shrink-0"
+            >
+              Open live Ops Console <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+
+          <div className="p-1.5 rounded-[22px] bg-slate-200/70 border border-slate-300/70 shadow-sm">
             <LandingPreview />
           </div>
         </div>
       </section>
 
-      {/* Capabilities Grid */}
-      <section id="capabilities" className="py-20 border-b border-slate-900 scroll-mt-20">
-        <div className="max-w-[1440px] mx-auto px-6 space-y-12">
-          <div className="max-w-2xl space-y-3">
-            <div className="text-xs font-semibold uppercase tracking-widest text-sky-400">Platform Capabilities</div>
-            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-              Built for operators running real AEO retainers—not vanity screenshots.
-            </h2>
-            <p className="text-sm sm:text-base text-slate-400">
-              Every module pairs an automated collector or edge worker with explicit audit trails, sample denominators,
-              and role-gated review steps.
-            </p>
+      {/* Section 6: Dark Security & Verified Engineering Proof Band */}
+      <section id="security" className="py-16 sm:py-20 bg-slate-950 text-slate-100 border-b border-slate-800 scroll-mt-20">
+        <div className="max-w-7xl mx-auto px-6 space-y-12">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <div className="lg:col-span-5 space-y-4">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-sky-400 text-xs font-mono uppercase tracking-wider">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Production Hardening
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                Multi-tenant isolation verified from OpenAPI down to Postgres RLS.
+              </h2>
+              <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
+                Designed for multi-client agencies and SaaS teams requiring strict org boundaries, encrypted OAuth/CMS
+                credentials, and automated backup recovery drills.
+              </p>
+              <div className="pt-2 flex flex-wrap gap-3">
+                <Link
+                  href="/ops"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-950 text-xs sm:text-sm font-semibold transition"
+                >
+                  Open Ops Console
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+                <Link
+                  href="/portal"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition"
+                >
+                  Client Portal
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 space-y-4">
+              {SECURITY_PILLARS.map((pillar) => {
+                const Icon = pillar.icon;
+                return (
+                  <div
+                    key={pillar.title}
+                    className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 flex items-start gap-4"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-center shrink-0 text-sky-400">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm sm:text-base font-semibold text-white">{pillar.title}</h3>
+                      <p className="text-xs sm:text-sm text-slate-400 mt-1 leading-relaxed">{pillar.detail}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {CAPABILITIES.map((cap) => {
-              const Icon = cap.icon;
-              return (
-                <div
-                  key={cap.title}
-                  className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 space-y-3.5 hover:border-sky-500/40 transition"
-                >
-                  <div className="w-10 h-10 rounded-xl border border-sky-500/20 bg-sky-500/10 text-sky-400 flex items-center justify-center">
-                    <Icon className="w-5 h-5" />
-                  </div>
-                  <h3 className="text-lg font-semibold text-white">{cap.title}</h3>
-                  <p className="text-sm text-slate-400 leading-relaxed">{cap.description}</p>
-                </div>
-              );
-            })}
+          {/* Hairline Verified Benchmarks Bar */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-800 rounded-xl bg-slate-900/50 divide-y lg:divide-y-0 lg:divide-x divide-slate-800">
+            {VERIFIED_BENCHMARKS.map((stat) => (
+              <div key={stat.label} className="p-5 space-y-1">
+                <div className="font-mono text-2xl font-bold text-sky-400">{stat.value}</div>
+                <div className="text-xs text-slate-400 leading-snug">{stat.label}</div>
+              </div>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* Security & Trust Architecture */}
-      <section id="security" className="py-20 bg-slate-900/30 border-b border-slate-900 scroll-mt-20">
-        <div className="max-w-[1440px] mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-5 space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/25 text-sky-300 text-xs font-semibold">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Defense-in-Depth Architecture
+      {/* Section 7: Grounded Closing CTA + Footer */}
+      <section className="py-12 bg-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-sky-700 font-semibold">
+              <GitBranch className="w-3.5 h-3.5" />
+              Open-Source (AGPL-3.0) · Self-Hostable
             </div>
-            <h2 className="text-3xl font-bold tracking-tight text-white">
-              Multi-tenant isolation enforced from FastAPI routes down to Postgres RLS.
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+              Start tracking buyer prompts and citations in your own workspace.
             </h2>
-            <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
-              Agencies and enterprise marketing teams need strict boundaries between client brands, drafts, and
-              reporting artifacts. Footnote isolates orgs at every layer.
-            </p>
-            <div className="pt-2 flex flex-wrap gap-4">
-              <Link
-                href="/ops"
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-sky-400 hover:text-sky-300 transition"
-              >
-                Open Agency Ops Console
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-              <Link
-                href="/portal"
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-300 hover:text-white transition"
-              >
-                Client Approval Portal
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-            </div>
           </div>
-
-          <div className="lg:col-span-7 space-y-4">
-            {SECURITY_PILLARS.map((pillar) => {
-              const Icon = pillar.icon;
-              return (
-                <div
-                  key={pillar.title}
-                  className="bg-slate-950/90 border border-slate-800 rounded-2xl p-5 flex items-start gap-4"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0 text-sky-400">
-                    <Icon className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm sm:text-base font-semibold text-white">{pillar.title}</h3>
-                    <p className="text-xs sm:text-sm text-slate-400 mt-1 leading-relaxed">{pillar.detail}</p>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition"
+            >
+              Sign in / Create workspace
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+            <Link
+              href="/methodology"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-semibold text-sm transition"
+            >
+              <FileCode2 className="w-4 h-4 text-slate-500" />
+              Read Methodology
+            </Link>
           </div>
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="py-10 mt-auto bg-slate-950">
-        <div className="max-w-[1440px] mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+      <footer className="py-8 mt-auto bg-slate-50">
+        <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-2.5">
-            <BrandEmblem size={24} />
-            <span className="font-semibold text-slate-300">Footnote</span>
-            <span>· Managed SEO &amp; AEO/GEO Intelligence</span>
+            <BrandEmblem size={22} />
+            <span className="font-semibold text-slate-800">Footnote</span>
+            <span>· SEO &amp; AEO/GEO Intelligence · AGPL-3.0</span>
           </div>
           <div className="flex items-center gap-6">
-            <Link href="/methodology" className="hover:text-slate-300 transition">
+            <Link href="/methodology" className="hover:text-slate-900 transition">
               Methodology
             </Link>
-            <Link href="/login" className="hover:text-slate-300 transition">
+            <Link href="/login" className="hover:text-slate-900 transition">
               Sign in
             </Link>
-            <Link href="/ops" className="hover:text-slate-300 transition">
+            <Link href="/ops" className="hover:text-slate-900 transition">
               Ops Console
             </Link>
-            <Link href="/portal" className="hover:text-slate-300 transition">
+            <Link href="/portal" className="hover:text-slate-900 transition">
               Client Portal
             </Link>
           </div>

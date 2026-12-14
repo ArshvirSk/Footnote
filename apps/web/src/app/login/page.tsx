@@ -121,21 +121,19 @@ function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between p-6 relative overflow-hidden">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_50%_at_50%_0%,rgba(56,189,248,0.18),rgba(15,23,42,0))]" />
-
-      <div className="max-w-5xl w-full mx-auto relative z-10 flex items-center justify-between">
-        <Link href="/" className="inline-flex items-center gap-2 text-xs text-slate-400 hover:text-white transition">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between p-6">
+      <div className="max-w-5xl w-full mx-auto flex items-center justify-between">
+        <Link href="/" className="inline-flex items-center gap-2 text-xs font-medium text-slate-500 hover:text-slate-900 transition">
           <ArrowLeft className="w-3.5 h-3.5" />
           Back to overview
         </Link>
-        <Link href="/methodology" className="text-xs text-slate-400 hover:text-white transition">
+        <Link href="/methodology" className="text-xs font-medium text-slate-500 hover:text-slate-900 transition">
           Measurement methodology
         </Link>
       </div>
 
-      <div className="w-full max-w-md mx-auto relative z-10 my-8 space-y-4">
-        <div className="bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-2xl p-8 space-y-5">
+      <div className="w-full max-w-md mx-auto my-8 space-y-4">
+        <div className="bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-sm p-8 space-y-5">
           <div className="border-b border-slate-100 pb-4">
             <BrandWordmark className="h-9 w-auto" />
           </div>
@@ -301,11 +299,11 @@ function LoginForm() {
         </div>
 
         {devLoginEnabled && (
-          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-3 text-xs text-slate-300">
-            <div className="flex items-start gap-2 text-slate-200">
-              <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 text-xs text-slate-600 shadow-2xs">
+            <div className="flex items-start gap-2 text-slate-800">
+              <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
               <span>
-                Local dev quick sign-in (disabled when <code className="font-mono">ENVIRONMENT=production</code>).
+                Local dev quick sign-in (disabled when <code className="font-mono text-slate-900">ENVIRONMENT=production</code>).
               </span>
             </div>
             <form onSubmit={onDevSubmit} className="flex flex-col sm:flex-row gap-2">
@@ -314,28 +312,28 @@ function LoginForm() {
                 type="email"
                 value={devEmail}
                 onChange={(e) => setDevEmail(e.target.value)}
-                className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+                className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
               />
               <button
                 type="submit"
                 disabled={busy}
-                className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold whitespace-nowrap disabled:opacity-60"
+                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold whitespace-nowrap disabled:opacity-60"
               >
                 Continue to workspace
               </button>
             </form>
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
               <button
                 type="button"
                 onClick={() => setDevEmail("operator@footnote.dev")}
-                className="text-sky-400 hover:underline font-medium"
+                className="text-sky-700 hover:underline font-medium"
               >
                 Use operator@footnote.dev
               </button>
               <button
                 type="button"
                 onClick={() => setDevEmail("client@example.com")}
-                className="text-slate-300 hover:underline font-medium"
+                className="text-slate-600 hover:underline font-medium"
               >
                 Use client@example.com
               </button>
@@ -344,7 +342,7 @@ function LoginForm() {
         )}
       </div>
 
-      <div className="max-w-5xl w-full mx-auto relative z-10 text-center text-xs text-slate-500">
+      <div className="max-w-5xl w-full mx-auto text-center text-xs text-slate-400">
         Footnote Managed SEO + AEO/GEO Platform
       </div>
     </div>
